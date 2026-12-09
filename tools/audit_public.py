@@ -2,12 +2,15 @@
 import argparse
 import ast
 from collections import Counter, defaultdict
-import gzip
-import hashlib
 import json
 from pathlib import Path
 import re
 import unicodedata
+import sys
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import datasets
 
 
 WIDTH = 32
@@ -110,7 +113,7 @@ def answer_values(obj):
 
 
 def original_files(data):
-    files = json.loads((data / "MANIFEST.json").read_bytes())["files"]
+    files = datasets.read_manifest(data)
     patterns = (
         "work/mcp-four-source-1000-20261102/source/",
         "/cases5000_e1/delivery/", "/release_v2_10k/export_10k/inputs/",
@@ -125,12 +128,10 @@ def original_files(data):
 
 
 def values_from_file(data, row, documents):
-    path = data / row["path"]
-    with path.open("rb") as f:
-        if hashlib.file_digest(f, "sha256").hexdigest() != row["stored_sha256"]:
+    with datasets.stored(data, row) as stream:
+        if datasets.consume(stream) != (row["stored_sha256"], row["stored_bytes"]):
             raise ValueError(f"Input checksum mismatch {row['path']}")
-    opener = gzip.open if row["encoding"] == "gzip" else open
-    with opener(path, "rb") as f:
+    with datasets.original(data, row) as f:
         if row["restore"].endswith(".jsonl"):
             for line in f:
                 if line.strip():

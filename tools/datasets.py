@@ -1,163 +1,204 @@
-"""Verify private release objects and rebuild the read-only inputs in an empty work directory."""
-import argparse
+"""Verify the release and reconstruct the file layout used by the KTL runners."""
 import gzip
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
 import tarfile
 import tempfile
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
 
-PROJECT = Path("ktl/training/mcp-qlora-search")
 PUBLIC = Path(__file__).resolve().parents[1]
+PROJECT = Path("ktl/training/mcp-qlora-search")
 BLOCK = 1024 * 1024
 
 
 def inside(root, name):
-    parts = PurePosixPath(name)
-    if parts.is_absolute() or not parts.parts or any(
-        part in ("", ".", "..", ".git") or "\\" in part or ":" in part for part in parts.parts
-    ):
+    if not isinstance(name, str) or not name or "\\" in name or ":" in name:
+        raise ValueError(f"Invalid relative path {name!r}")
+    parts = name.split("/")
+    if any(part in ("", ".", "..", ".git") for part in parts):
         raise ValueError(f"Invalid relative path {name!r}")
     root = root.resolve()
-    path = root.joinpath(*parts.parts)
+    path = root.joinpath(*parts)
     if not path.resolve().is_relative_to(root):
         raise ValueError(f"Path outside release directory {name!r}")
     return path
 
 
-def sha(path):
-    with path.open("rb") as stream:
+def sha(file):
+    with file.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def read_verified(stream, sink=None):
-    h = hashlib.sha256()
-    n = 0
+def consume(stream, target=None):
+    digest = hashlib.sha256()
+    length = 0
     while chunk := stream.read(BLOCK):
-        h.update(chunk)
-        n += len(chunk)
-        if sink is not None:
-            sink.write(chunk)
-    return h.hexdigest(), n
+        digest.update(chunk)
+        length += len(chunk)
+        if target is not None:
+            target.write(chunk)
+    return digest.hexdigest(), length
 
 
 def transfer(stream, target, expected=None):
-    """Reuse identical outputs and reject conflicting files, including on concurrent restores."""
+    """Publish an entire verified file atomically. Repeated restores may reuse identical bytes."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
-        temporary = Path(tmp.name)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as dest:
+        temporary = Path(dest.name)
     try:
-        with temporary.open("wb") as dest:
-            digest, size = read_verified(stream, dest)
-        if expected is not None and (digest, size) != expected:
+        with temporary.open("wb") as out:
+            fingerprint = consume(stream, out)
+        if expected is not None and fingerprint != expected:
             raise ValueError(f"Original checksum mismatch for {target.name}")
         try:
             if os.name == "nt":
-                # Windows rename is no-replace and also works on volumes that disallow hard links.
                 os.rename(temporary, target)
             else:
                 os.link(temporary, target)
         except FileExistsError:
-            if sha(target) != digest:
-                raise FileExistsError(f"A different file already exists at {target}")
+            if target.is_symlink() or not target.is_file() or sha(target) != fingerprint[0]:
+                raise FileExistsError(f"Existing file differs: {target}")
     finally:
         temporary.unlink(missing_ok=True)
 
 
-def read_manifest(package):
-    manifest = json.loads((package / "MANIFEST.json").read_bytes())
-    if manifest["schema"] != 1:
-        raise ValueError("Unsupported data release")
-    entries = manifest["files"]
-    if len({row["path"] for row in entries}) != len(entries):
-        raise ValueError("Duplicate archive entries")
-    return entries
+def layout():
+    return json.loads((PUBLIC / "tools/runtime.json").read_bytes())
 
 
 def destination(work, name):
     group, rel = name.split("/", 1)
     roots = {"work": work, "project": work / PROJECT, "views": work / "release-views",
              "receipts": work / "release-receipts"}
+    if group not in roots:
+        raise ValueError(f"Unknown layout prefix {group!r}")
     return inside(roots[group], rel)
 
 
+def read_manifest(package):
+    manifest = json.loads((package / "MANIFEST.json").read_bytes())
+    if manifest.get("schema") not in (1, 2) or not manifest.get("files"):
+        raise ValueError("Unsupported or empty release")
+    rows = manifest["files"]
+    archives = manifest.get("archives", {})
+    expected_members = {}
+    locations = {}
+    targets = set()
+    for row in rows:
+        inside(package, row["path"])
+        if row["encoding"] not in ("identity", "gzip"):
+            raise ValueError("Unknown encoding")
+        paths = [row[k] for k in ("restore", "extract") if k in row]
+        if len(paths) != 1 or paths[0] in targets:
+            raise ValueError("Repeated or ambiguous restore destination")
+        targets.add(paths[0])
+        destination(package, paths[0])
+        member = row.get("member")
+        if member is not None:
+            inside(package, member)
+            if row["path"] not in archives:
+                raise ValueError("Unlisted support archive")
+            expected_members.setdefault(row["path"], set()).add(member)
+        loc = (row["path"], member)
+        signs = (row["stored_sha256"], row["stored_bytes"])
+        if locations.setdefault(loc, signs) != signs:
+            raise ValueError("Conflicting records for the same stored bytes")
+    if set(expected_members) != set(archives):
+        raise ValueError("Unreferenced support archive")
+    for rel, members in expected_members.items():
+        archive = inside(package, rel)
+        if sha(archive) != archives[rel]:
+            raise ValueError(f"Archive checksum mismatch: {rel}")
+        with zipfile.ZipFile(archive) as z:
+            if len(z.namelist()) != len(members) or set(z.namelist()) != members:
+                raise ValueError(f"Archive membership mismatch: {rel}")
+    return rows
+
+
+@contextmanager
+def stored(package, row):
+    file = inside(package, row["path"])
+    if "member" in row:
+        with zipfile.ZipFile(file) as z, z.open(row["member"]) as src:
+            yield src
+    else:
+        with file.open("rb") as src:
+            yield src
+
+
+@contextmanager
+def original(package, row):
+    with stored(package, row) as stream:
+        if row["encoding"] == "identity":
+            yield stream
+        else:
+            with gzip.GzipFile(fileobj=stream) as src:
+                yield src
+
+
 def materialize_code(work, owned):
-    parents = ("src", "ops", "refinement", "config", "tests", "upstream", "results", "support")
-    for group in parents:
-        for file in sorted((PUBLIC / group).rglob("*")):
-            if not file.is_file() or file.suffix not in (".py", ".json"):
-                continue
-            rel = file.relative_to(PUBLIC)
-            dest = "work/" + rel.relative_to("upstream").as_posix() if group == "upstream" else "project/" + rel.as_posix()
-            if dest in owned:
-                continue
-            with file.open("rb") as stream:
-                transfer(stream, destination(work, dest))
-    with (PUBLIC / "support/ktl_train.py").open("rb") as stream:
-        transfer(stream, work / PROJECT / "runs/search-01/provenance/ktl_train.py")
+    for name, destinations in layout()["sources"].items():
+        for native in destinations:
+            if native not in owned:
+                with inside(PUBLIC, name).open("rb") as source:
+                    transfer(source, destination(work, native))
 
 
-def restore_bundle(file, work, row):
-    parent = destination(work, row["extract"])
-    number = 0
-    with tarfile.open(file, "r|gz") as archive:
-        for member in archive:
-            if not member.isfile() or "/" in member.name or not member.name.endswith(".json"):
-                raise ValueError(f"Invalid member in {row['path']}")
-            with archive.extractfile(member) as stream:
-                transfer(stream, inside(parent, member.name))
-            number += 1
-    if number != row["members"]:
-        raise ValueError(f"Incorrect member count in {row['path']}")
+def restore_episodes(package, row, work):
+    seen = set()
+    with stored(package, row) as stream, tarfile.open(fileobj=stream, mode="r|gz") as archive:
+        for item in archive:
+            name = item.name
+            if not item.isfile() or PurePosixPath(name).name != name or not name.endswith(".json") or name in seen:
+                raise ValueError(f"Unexpected episode member in {row['path']}")
+            seen.add(name)
+            if work is not None:
+                with archive.extractfile(item) as src:
+                    transfer(src, inside(destination(work, row["extract"]), name))
+    if len(seen) != row["members"]:
+        raise ValueError(f"Incomplete episode bundle: {row['path']}")
 
 
 def finish_layout(work):
     ref = work / PROJECT / "runs/search-01/provenance/policy1500"
-    files = json.loads((ref / "manifest.json").read_bytes())["files"]
-    for rel, expected in files.items():
+    for rel, checksum in json.loads((ref / "manifest.json").read_bytes())["files"].items():
         src = inside(work, rel)
         with src.open("rb") as stream:
-            transfer(stream, inside(ref / "files", rel), (expected, src.stat().st_size))
-    # The historical review builder looks up its 500-case inputs relative to its project.
+            transfer(stream, inside(ref / "files", rel), (checksum, src.stat().st_size))
     for name in ("test_private.jsonl", "test_questions.jsonl", "inference_inputs.jsonl"):
         src = work / "mcp-diverse-test-500-20261105" / name
         with src.open("rb") as stream:
-            transfer(stream, work / PROJECT.parent / "mcp-diverse-test-500-20261105" / name)
+            transfer(stream, work / PROJECT.parent / src.parent.name / name)
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("action", choices=("verify", "restore"))
-    ap.add_argument("--data", type=Path, required=True, help="Private checkout containing MANIFEST.json")
-    ap.add_argument("--work", type=Path, help="Destination mirroring swh_works")
-    args = ap.parse_args()
-    if (args.action == "restore") != bool(args.work):
-        ap.error("--work is required for restore and is unused for verify")
-    package = args.data.resolve()
-    work = args.work.resolve() if args.work else None
-    if work and (work.is_relative_to(package) or work.is_relative_to(PUBLIC) or package.is_relative_to(work) or PUBLIC.is_relative_to(work)):
-        ap.error("Choose a separate work directory outside both checkouts")
+def verify(package, work=None):
+    package = package.resolve()
+    if work is not None:
+        work = work.resolve()
+        if any(work.is_relative_to(p) or p.is_relative_to(work) for p in (PUBLIC, package)):
+            raise ValueError("Choose a separate work directory outside both checkouts")
     rows = read_manifest(package)
-    if work:
-        materialize_code(work, {row.get("restore") for row in rows})
+    if work is not None:
+        materialize_code(work, {r.get("restore") for r in rows})
+    verified = set()
     for row in rows:
-        file = inside(package, row["path"])
-        if file.stat().st_size != row["stored_bytes"] or sha(file) != row["stored_sha256"]:
-            raise ValueError(f"Stored checksum mismatch for {row['path']}")
+        key = (row["path"], row.get("member"))
+        if key not in verified:
+            with stored(package, row) as stream:
+                if consume(stream) != (row["stored_sha256"], row["stored_bytes"]):
+                    raise ValueError(f"Stored checksum mismatch: {row['path']}")
+            verified.add(key)
         expected = row["sha256"], row["bytes"]
-        opener = gzip.open if row["encoding"] == "gzip" else open
-        with opener(file, "rb") as src:
-            if work and "restore" in row:
+        with original(package, row) as src:
+            if work is not None and "restore" in row:
                 transfer(src, destination(work, row["restore"]), expected)
-            elif read_verified(src) != expected:
-                raise ValueError(f"Original checksum mismatch for {row['path']}")
-        if work and "extract" in row:
-            restore_bundle(file, work, row)
-    if work:
+            elif consume(src) != expected:
+                raise ValueError(f"Original checksum mismatch: {row['path']}")
+        if "extract" in row:
+            restore_episodes(package, row, work)
+    if work is not None:
         finish_layout(work)
-    print(f"{args.action}: {len(rows)} verified files")
-
-
-if __name__ == "__main__":
-    main()
+    return {"records": len(rows), "distinct_storage_objects": len(verified)}

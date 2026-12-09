@@ -1,0 +1,535 @@
+{
+  "sources": {
+    "evaluation/policy/benchmark.py": [
+      "project/src/benchmark1500.py"
+    ],
+    "evaluation/policy/policy_client.py": [
+      "project/src/policy_client.py"
+    ],
+    "evaluation/policy/policy_decisions.py": [
+      "project/src/policy_decisions.py"
+    ],
+    "evaluation/policy/score.py": [
+      "project/src/score.py"
+    ],
+    "evaluation/policy/score_replay.py": [
+      "project/src/score_replay.py"
+    ],
+    "evaluation/review/build.py": [
+      "project/results/practical-v3-20261209/build.py"
+    ],
+    "evaluation/review/constraints.py": [
+      "project/results/practical-v3-20261209/grade_v3.py"
+    ],
+    "evaluation/review/rescore.py": [
+      "project/results/practical-v3-20261209/rescore.py"
+    ],
+    "evaluation/scoring/benchmark_common.py": [
+      "work/mcp-35b-9000-eval-20261106/benchmark_common.py"
+    ],
+    "evaluation/scoring/evaluation_core.py": [
+      "work/mcp-35b-9000-eval-20261106/evaluation_core.py"
+    ],
+    "feedback/reviews/adaptive_review.py": [
+      "project/refinement/adaptive_review.py"
+    ],
+    "feedback/reviews/alpha_review.py": [
+      "project/refinement/alpha_review.py"
+    ],
+    "feedback/reviews/cot_quota.py": [
+      "project/refinement/cot_quota.py"
+    ],
+    "feedback/reviews/cot_text.py": [
+      "project/refinement/cot_text.py"
+    ],
+    "feedback/reviews/draft_review.py": [
+      "project/refinement/draft_review.py"
+    ],
+    "feedback/reviews/editor_feedback.py": [
+      "project/refinement/editor_feedback.py"
+    ],
+    "feedback/reviews/local_cot.py": [
+      "project/refinement/local_cot.py"
+    ],
+    "feedback/reviews/prompt_steps.py": [
+      "project/refinement/prompt_steps.py"
+    ],
+    "feedback/reviews/qa_build.py": [
+      "project/refinement/qa_build.py"
+    ],
+    "feedback/reviews/qa_panel.py": [
+      "project/refinement/qa_panel.py"
+    ],
+    "feedback/reviews/qa_regenerate.py": [
+      "project/refinement/qa_regenerate.py"
+    ],
+    "feedback/reviews/review_evidence.py": [
+      "project/refinement/review_evidence.py"
+    ],
+    "feedback/reviews/review_examples.py": [
+      "project/refinement/review_examples.py"
+    ],
+    "feedback/reviews/review_grounding.py": [
+      "project/refinement/review_grounding.py"
+    ],
+    "feedback/reviews/review_methods.py": [
+      "project/refinement/review_methods.py"
+    ],
+    "feedback/reviews/review_patch.py": [
+      "project/refinement/review_patch.py"
+    ],
+    "feedback/reviews/reviewed_cot.py": [
+      "project/refinement/reviewed_cot.py"
+    ],
+    "feedback/reviews/step_curriculum.py": [
+      "project/refinement/step_curriculum.py"
+    ],
+    "feedback/reviews/targeted_examples.py": [
+      "project/refinement/targeted_examples.py"
+    ],
+    "feedback/sampling/balanced_evidence.py": [
+      "project/refinement/balanced_evidence.py"
+    ],
+    "feedback/sampling/balanced_extra.py": [
+      "project/refinement/balanced_extra.py"
+    ],
+    "feedback/sampling/balanced_gate.py": [
+      "project/refinement/balanced_gate.py"
+    ],
+    "feedback/sampling/balanced_mining.py": [
+      "project/refinement/balanced_mining.py"
+    ],
+    "feedback/sampling/balanced_quota.py": [
+      "project/refinement/balanced_quota.py"
+    ],
+    "feedback/sampling/balanced_select.py": [
+      "project/refinement/balanced_select.py"
+    ],
+    "feedback/sampling/balanced_strata.py": [
+      "project/refinement/balanced_strata.py"
+    ],
+    "feedback/sampling/balanced_tasks.py": [
+      "project/refinement/balanced_tasks.py"
+    ],
+    "feedback/sampling/balanced_teacher.py": [
+      "project/refinement/balanced_teacher.py"
+    ],
+    "feedback/sampling/decision_data.py": [
+      "project/refinement/decision_data.py"
+    ],
+    "feedback/sampling/decision_prefix.py": [
+      "project/refinement/decision_prefix.py"
+    ],
+    "feedback/sampling/decision_review.py": [
+      "project/refinement/decision_review.py"
+    ],
+    "feedback/sampling/decision_rewards.py": [
+      "project/refinement/decision_rewards.py"
+    ],
+    "feedback/sampling/error_correction.py": [
+      "project/refinement/error_correction.py"
+    ],
+    "feedback/sampling/error_mining.py": [
+      "project/refinement/error_mining.py"
+    ],
+    "feedback/sampling/error_structure.py": [
+      "project/refinement/error_structure.py"
+    ],
+    "feedback/sampling/failure_curriculum.py": [
+      "project/refinement/failure_curriculum.py"
+    ],
+    "feedback/sampling/grpo_mining.py": [
+      "project/refinement/grpo_mining.py"
+    ],
+    "feedback/sampling/grpo_retry.py": [
+      "project/refinement/grpo_retry.py"
+    ],
+    "feedback/sampling/locked_panel.py": [
+      "project/refinement/locked_panel.py"
+    ],
+    "feedback/sampling/omission_data.py": [
+      "project/refinement/omission_data.py"
+    ],
+    "feedback/sampling/omission_review.py": [
+      "project/refinement/omission_review.py"
+    ],
+    "feedback/sampling/omission_semantics.py": [
+      "project/refinement/omission_semantics.py"
+    ],
+    "feedback/sampling/recovery_pool.py": [
+      "project/refinement/recovery_pool.py"
+    ],
+    "feedback/sampling/recovery_turns.py": [
+      "project/refinement/recovery_turns.py"
+    ],
+    "feedback/sampling/structure_panel.py": [
+      "project/refinement/structure_panel.py"
+    ],
+    "feedback/sampling/transition_retry.py": [
+      "project/refinement/transition_retry.py"
+    ],
+    "feedback/workflow/contrast_data.py": [
+      "project/refinement/contrast_data.py"
+    ],
+    "feedback/workflow/curriculum.py": [
+      "project/refinement/curriculum.py"
+    ],
+    "feedback/workflow/cycle.py": [
+      "project/refinement/cycle.py"
+    ],
+    "feedback/workflow/feedback_cycle.py": [
+      "project/refinement/feedback_cycle.py"
+    ],
+    "feedback/workflow/feedback_selector.py": [
+      "project/refinement/feedback_selector.py"
+    ],
+    "feedback/workflow/fine_tune.py": [
+      "project/refinement/feedback100.py"
+    ],
+    "feedback/workflow/paired.py": [
+      "project/refinement/paired.py"
+    ],
+    "feedback/workflow/process_rewards.py": [
+      "project/refinement/process_rewards.py"
+    ],
+    "feedback/workflow/process_rollout.py": [
+      "project/refinement/process_rollout.py"
+    ],
+    "feedback/workflow/prompt_examples.py": [
+      "project/refinement/three_shot_data.py"
+    ],
+    "feedback/workflow/rollout_review.py": [
+      "project/refinement/rollout_review.py"
+    ],
+    "feedback/workflow/selection.py": [
+      "project/refinement/selection.py"
+    ],
+    "feedback/workflow/sequential_data.py": [
+      "project/refinement/sequential_data.py"
+    ],
+    "feedback/workflow/sequential_trials.py": [
+      "project/refinement/sequential_trials.py"
+    ],
+    "feedback/workflow/shared.py": [
+      "project/refinement/shared.py"
+    ],
+    "feedback/workflow/train_replay.py": [
+      "project/refinement/train_replay.py"
+    ],
+    "feedback/workflow/units.py": [
+      "project/refinement/units.py"
+    ],
+    "generation/mcp/interface.py": [
+      "work/mcp-methodology-process-1000-20261109/planning_v2/release/runtime/interface.py"
+    ],
+    "generation/mcp/replay_server.py": [
+      "work/mcp-tool-policy-study-20261103/release_v1/replay_server.py",
+      "work/mcp-tool-policy-study-20261103/release_v2_10k/replay_server.py"
+    ],
+    "generation/mcp/snapshot.py": [
+      "work/mcp-four-source-1000-20261102/mcp_four_source.py"
+    ],
+    "generation/mcp/tool_catalog.json": [
+      "work/mcp-tool-policy-study-20261103/release_v1/tool_catalog.json",
+      "work/mcp-tool-policy-study-20261103/release_v2_10k/tool_catalog.json"
+    ],
+    "generation/questions/audit_question_quality.py": [
+      "work/mcp-tool-policy-study-20261103/release_v2_10k/audit_question_quality.py"
+    ],
+    "generation/questions/build_specs.py": [
+      "work/mcp-tool-policy-study-20261103/release_v2_10k/build_specs.py"
+    ],
+    "generation/questions/expand_question_variants.py": [
+      "work/mcp-tool-policy-study-20261103/release_v2_10k/expand_question_variants.py"
+    ],
+    "generation/questions/export_dataset.py": [
+      "work/mcp-tool-policy-study-20261103/release_v2_10k/export_dataset.py"
+    ],
+    "generation/questions/generate_questions.py": [
+      "work/mcp-tool-policy-study-20261103/release_v2_10k/generate_questions.py"
+    ],
+    "generation/questions/mcp_prompt_profiles.py": [
+      "work/mcp-tool-policy-study-20261103/release_v2_10k/mcp_prompt_profiles.py"
+    ],
+    "generation/questions/review_questions.py": [
+      "work/mcp-tool-policy-study-20261103/release_v2_10k/review_questions.py"
+    ],
+    "generation/questions/select_balanced.py": [
+      "work/mcp-tool-policy-study-20261103/release_v2_10k/select_balanced_10k.py"
+    ],
+    "generation/questions/sft_data.py": [
+      "work/mcp-tool-policy-study-20261103/release_v2_10k/sft_data.py"
+    ],
+    "generation/supervision/base/author.py": [
+      "work/mcp-evidence-linked-qlora-1000-20261113/author.py"
+    ],
+    "generation/supervision/base/build_sources.py": [
+      "work/mcp-evidence-linked-qlora-1000-20261113/build_sources.py"
+    ],
+    "generation/supervision/base/prepare_masked.py": [
+      "work/mcp-evidence-linked-qlora-1000-20261113/prepare_masked.py"
+    ],
+    "generation/supervision/base/recovery_dependency.py": [
+      "work/mcp-evidence-linked-qlora-1000-20261113/recovery_dependency.py"
+    ],
+    "generation/supervision/base/review_questions.py": [
+      "work/mcp-evidence-linked-qlora-1000-20261113/review_questions.py"
+    ],
+    "generation/supervision/base/train.py": [
+      "work/mcp-evidence-linked-qlora-1000-20261113/train.py"
+    ],
+    "generation/supervision/combined/audit_sources.py": [
+      "work/mcp-cot-scale-5000-20261117/audit_sources.py"
+    ],
+    "generation/supervision/combined/author.py": [
+      "work/mcp-cot-scale-5000-20261117/expansion/author.py"
+    ],
+    "generation/supervision/combined/build_sources.py": [
+      "work/mcp-cot-scale-5000-20261117/build_sources.py"
+    ],
+    "generation/supervision/combined/pack.py": [
+      "work/mcp-cot-scale-5000-20261117/prepare_5000.py"
+    ],
+    "generation/supervision/combined/teacher_base.py": [
+      "work/mcp-cot-scale-5000-20261117/expansion/teacher_base.py"
+    ],
+    "generation/supervision/compress.py": [
+      "work/mcp-cot-compressed-1000-20261113/prepare_compressed.py"
+    ],
+    "generation/supervision/extension/author.py": [
+      "work/mcp-cot-scale-20261116/expansion/author.py"
+    ],
+    "generation/supervision/extension/build_expansion.py": [
+      "work/mcp-cot-scale-20261116/build_expansion.py"
+    ],
+    "generation/supervision/extension/prepare_expanded_training.py": [
+      "work/mcp-cot-scale-20261116/prepare_expanded_training.py"
+    ],
+    "generation/supervision/extension/run_expansion.py": [
+      "work/mcp-cot-scale-20261116/run_expansion.py"
+    ],
+    "generation/supervision/extension/teacher_base.py": [
+      "work/mcp-cot-scale-20261116/expansion/teacher_base.py",
+      "work/mcp-evidence-linked-qlora-1000-20261113/teacher_base.py"
+    ],
+    "generation/supervision/extension/train_template.py": [
+      "work/mcp-cot-scale-20261116/train.template.py",
+      "work/mcp-cot-scale-5000-20261117/cases5000_e1/train.py",
+      "work/mcp-cot-scale-5000-20261117/train.template.py"
+    ],
+    "generation/trajectory/export_dataset.py": [
+      "work/mcp-trajectory-qlora-20261110/export_dataset.py"
+    ],
+    "generation/trajectory/generate.py": [
+      "work/mcp-trajectory-qlora-20261110/generate.py"
+    ],
+    "generation/trajectory/grounding.py": [
+      "work/mcp-cot-scale-20261116/expansion/grounding.py",
+      "work/mcp-cot-scale-5000-20261117/expansion/grounding.py",
+      "work/mcp-evidence-linked-qlora-1000-20261113/grounding.py",
+      "work/mcp-trajectory-qlora-20261110/grounding.py"
+    ],
+    "generation/trajectory/history_adapter.py": [
+      "work/mcp-trajectory-qlora-20261110/history_adapter.py"
+    ],
+    "generation/trajectory/output_contracts.py": [
+      "work/mcp-cot-scale-20261116/expansion/output_contracts.py",
+      "work/mcp-cot-scale-5000-20261117/expansion/output_contracts.py",
+      "work/mcp-evidence-linked-qlora-1000-20261113/output_contracts.py",
+      "work/mcp-trajectory-qlora-20261110/output_contracts.py"
+    ],
+    "generation/trajectory/policy_parse.py": [
+      "work/mcp-trajectory-qlora-20261110/policy_parse.py"
+    ],
+    "generation/trajectory/prepare_data.py": [
+      "work/mcp-trajectory-qlora-20261110/prepare_data.py"
+    ],
+    "generation/trajectory/prepare_eval.py": [
+      "work/mcp-trajectory-qlora-20261110/prepare_eval.py"
+    ],
+    "generation/trajectory/protocol.py": [
+      "work/mcp-cot-scale-20261116/expansion/protocol.py",
+      "work/mcp-cot-scale-5000-20261117/expansion/protocol.py",
+      "work/mcp-evidence-linked-qlora-1000-20261113/protocol.py",
+      "work/mcp-trajectory-qlora-20261110/protocol.py"
+    ],
+    "generation/trajectory/review_episodes.py": [
+      "work/mcp-trajectory-qlora-20261110/review_episodes.py"
+    ],
+    "generation/trajectory/run_eval.py": [
+      "work/mcp-trajectory-qlora-20261110/run_eval.py"
+    ],
+    "generation/trajectory/select_source.py": [
+      "work/mcp-trajectory-qlora-20261110/select_source.py"
+    ],
+    "generation/trajectory/validate_episodes.py": [
+      "work/mcp-trajectory-qlora-20261110/validate_episodes.py"
+    ],
+    "generation/trajectory/verify_source.py": [
+      "work/mcp-trajectory-qlora-20261110/verify_source.py"
+    ],
+    "tests/__init__.py": [
+      "project/tests/__init__.py"
+    ],
+    "tests/test_adaptive_review.py": [
+      "project/tests/test_adaptive_review.py"
+    ],
+    "tests/test_balanced_turn.py": [
+      "project/tests/test_balanced_turn.py"
+    ],
+    "tests/test_cot_quota.py": [
+      "project/tests/test_cot_quota.py"
+    ],
+    "tests/test_decision_protocol.py": [
+      "project/tests/test_decision_protocol.py"
+    ],
+    "tests/test_feedback_fit.py": [
+      "project/tests/test_feedback100.py"
+    ],
+    "tests/test_gpu_isolation.py": [
+      "project/tests/test_gpu_isolation.py"
+    ],
+    "tests/test_pipeline_repairs.py": [
+      "project/tests/test_pipeline_repairs.py"
+    ],
+    "tests/test_process_grpo.py": [
+      "project/tests/test_process_grpo.py"
+    ],
+    "tests/test_search.py": [
+      "project/tests/test_search.py"
+    ],
+    "training/checkpoints/check_unquantized_weights.py": [
+      "work/mcp-evidence-linked-qlora-1000-20261113/check_unquantized_weights.py"
+    ],
+    "training/checkpoints/export_for_matched_eval.py": [
+      "work/mcp-cot-scale-5000-20261117/cases5000_e1/export_for_matched_eval.py"
+    ],
+    "training/checkpoints/export_matched.py": [
+      "work/mcp-evidence-linked-qlora-1000-20261113/export_matched.py"
+    ],
+    "training/checkpoints/verify_checkpoints.py": [
+      "work/mcp-evidence-linked-qlora-1000-20261113/verify_checkpoints.py"
+    ],
+    "training/checkpoints/verify_for_matched_eval.py": [
+      "work/mcp-cot-scale-5000-20261117/cases5000_e1/verify_for_matched_eval.py"
+    ],
+    "training/checkpoints/verify_serving.py": [
+      "work/mcp-evidence-linked-qlora-1000-20261113/verify_serving.py"
+    ],
+    "training/config/experiment.json": [
+      "project/config/experiment.json"
+    ],
+    "training/config/parameters.py": [
+      "project/config/parameters.py"
+    ],
+    "training/grpo/cohort.py": [
+      "project/ops/grpo_v3_200/cohort.py"
+    ],
+    "training/grpo/compare.py": [
+      "project/ops/grpo_v3_200/compare.py"
+    ],
+    "training/grpo/controller.py": [
+      "project/ops/grpo_v3_200/controller.py"
+    ],
+    "training/grpo/fit.py": [
+      "project/ops/grpo_v3_200/fit.py"
+    ],
+    "training/grpo/rollouts.py": [
+      "project/ops/grpo_v3_200/rollouts.py"
+    ],
+    "training/grpo/rules.py": [
+      "project/ops/grpo_v3_200/rules.py"
+    ],
+    "training/grpo/start.py": [
+      "project/ops/grpo_v3_200/start.py"
+    ],
+    "training/grpo/test_mixed.py": [
+      "project/ops/grpo_v3_200/test_mixed.py"
+    ],
+    "training/grpo/verify.py": [
+      "project/ops/grpo_v3_200/verify.py"
+    ],
+    "training/qlora/common.py": [
+      "project/src/common.py"
+    ],
+    "training/qlora/data.py": [
+      "project/src/data.py"
+    ],
+    "training/qlora/decision_grpo.py": [
+      "project/src/decision_grpo.py"
+    ],
+    "training/qlora/experiment.py": [
+      "project/src/experiment.py"
+    ],
+    "training/qlora/feedback_trainer.py": [
+      "project/src/feedback_trainer.py"
+    ],
+    "training/qlora/machine.py": [
+      "project/src/machine.py"
+    ],
+    "training/qlora/process_grpo.py": [
+      "project/src/process_grpo.py"
+    ],
+    "training/qlora/propose.py": [
+      "project/src/propose.py"
+    ],
+    "training/qlora/retention.py": [
+      "project/src/retention.py"
+    ],
+    "training/qlora/search.py": [
+      "project/src/search.py"
+    ],
+    "training/qlora/sequential_fit.py": [
+      "project/src/sequential_fit.py"
+    ],
+    "training/qlora/trainer.py": [
+      "project/support/ktl_train.py",
+      "project/runs/search-01/provenance/ktl_train.py"
+    ],
+    "training/runner/balanced_run.py": [
+      "project/ops/balanced_run.py"
+    ],
+    "training/runner/docker_run.py": [
+      "project/ops/docker_run.py"
+    ],
+    "training/runner/error_turn_run.py": [
+      "project/ops/error_turn_run.py"
+    ],
+    "training/runner/grpo_chain.py": [
+      "project/ops/grpo_chain.py"
+    ],
+    "training/runner/grpo_run.py": [
+      "project/ops/grpo_run.py"
+    ],
+    "training/runner/omission_run.py": [
+      "project/ops/omission_run.py"
+    ],
+    "training/runner/status.py": [
+      "project/ops/status.py"
+    ]
+  },
+  "stages": {
+    "questions": "work/mcp-tool-policy-study-20261103/release_v2_10k/generate_questions.py",
+    "author": "work/mcp-cot-scale-5000-20261117/expansion/author.py",
+    "sources": "work/mcp-cot-scale-5000-20261117/build_sources.py",
+    "audit-sources": "work/mcp-cot-scale-5000-20261117/audit_sources.py",
+    "pack": "work/mcp-cot-scale-5000-20261117/prepare_5000.py",
+    "qlora": {
+      "entry": "project/ops/docker_run.py",
+      "args": [
+        "--start"
+      ]
+    },
+    "feedback": {
+      "entry": "project/ops/docker_run.py",
+      "args": [
+        "--start",
+        "--adaptive"
+      ]
+    },
+    "grpo": "project/ops/grpo_v3_200/start.py",
+    "evaluate": "work/mcp-trajectory-qlora-20261110/run_eval.py",
+    "select": "work/mcp-tool-policy-study-20261103/release_v2_10k/select_balanced_10k.py"
+  },
+  "scoring_catalog": "generation/mcp/tool_catalog.json"
+}
