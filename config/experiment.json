@@ -1,0 +1,29 @@
+{
+  "rounds": 2,
+  "trials_per_round": 10,
+  "seed": 42,
+  "base_model": "/root/swh_works/models/Qwen3.5-35B-A3B",
+  "teacher_model": "/root/swh_works/models/gpt-oss-120b",
+  "source": "/root/swh_works/mcp-cot-scale-5000-20261117/cases5000_e1",
+  "source_trainer_sha256": "0df83f936a5a1c23f7afeeb0833141b9579acdd5a78be1bbe8a6fc704045fb42",
+  "train_python": "/root/swh_works/.venv-qwen35-lora/bin/python",
+  "teacher_python": "/root/swh_works/.venv/bin/python",
+  "runtime_support": "/root/swh_works/ktl-benchmark-v2-250-20261116/runtime_python",
+  "gpu_indices": [2],
+  "gpu_uuids": ["GPU-REPLACE-WITH-ASSIGNED-UUID"],
+  "docker_container": "ktl-mcp-qlora-gpu2",
+  "docker_image": "sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1",
+  "evaluation_serving": {"max_num_seqs": 16, "max_batched_tokens": 4096, "memory_utilization": 0.95, "workers": 16},
+  "teacher_port": 18973,
+  "teacher_alias": "ktl-hparam-oss120",
+  "training_monitor_cases": 100,
+  "validation_cases": 1500,
+  "selection_protocol": "ktl_closed_loop_policy_1500_v1",
+  "max_new_tokens": 3072,
+  "probe_batch_size": 4,
+  "values": {
+    "train_examples": [500, 750, 1000, 1250, 1500, 1750, 2000, 2500, 3000, 4000, 5000],
+    "epochs": [1, 2, 3, 4],
+    "learning_rate": [0.000005, 0.0000075, 0.00001, 0.0000125, 0.000015, 0.0000175, 0.00002, 0.0000225, 0.000025, 0.00003, 0.00004, 0.00005, 0.00006]
+  }
+}
