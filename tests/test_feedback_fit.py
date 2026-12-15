@@ -39,6 +39,8 @@ class Feedback100Tests(unittest.TestCase):
         a={"name":"a","arguments":{}};b={"name":"b","arguments":{}}
         self.assertTrue(same_batch([a,b],[b,a],"stop"))
         self.assertFalse(same_batch([a],[a,b],"stop"))
+        self.assertFalse(same_batch([a,a,b], [a,b,b], "stop"))
+        self.assertFalse(same_batch([a], None, "stop"))
         self.assertFalse(same_batch([],[],"length"))
         self.assertFalse(same_batch(None,[],"stop"))
 

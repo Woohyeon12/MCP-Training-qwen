@@ -7,7 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -23,14 +23,17 @@ import reviewed_cot
 import shared
 import step_curriculum
 from curriculum import archive
-from tests.test_review_patch import sample
+from tests.review_fixture import sample
 
 
 def pinned_parser():
     from benchmark1500 import ORIGINAL
     path=ORIGINAL/"policy_parse.py"
     if not path.is_file():
-        path=Path(__file__).resolve().parents[1]/"review/runtime_sources/evaluation/policy_parse.py"
+        root = Path(__file__).resolve().parents[1]
+        path = root / "generation/trajectory/policy_parse.py"
+        if not path.is_file():
+            path = root.parents[2] / "mcp-trajectory-qlora-20261110/policy_parse.py"
     spec=importlib.util.spec_from_file_location("original_decision_parser",path)
     module=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -212,7 +215,7 @@ class PipelineRepairs(unittest.TestCase):
     def test_same_request_two_workers_one_authoritative_receipt(self):
         with tempfile.TemporaryDirectory() as td:
             p=Path(td)/"test.sqlite"
-            with sqlite3.connect(p) as db:
+            with closing(sqlite3.connect(p)) as db, db:
                 db.execute("CREATE TABLE units(kind TEXT,id TEXT,payload TEXT,PRIMARY KEY(kind,id))")
             calls=[]
             def ask(*args,**kwargs):
@@ -220,13 +223,13 @@ class PipelineRepairs(unittest.TestCase):
                 return {"ok":True},{"response_id":str(len(calls))}
             start=threading.Barrier(2)
             def worker(i):
-                with sqlite3.connect(p) as db:
+                with closing(sqlite3.connect(p)) as db, db:
                     start.wait(timeout=5)
                     return edit.model_step(db,"test","judge",{"value":1},{},lambda x:None)
             with patch.object(edit,"ask",side_effect=ask),patch.object(edit,"checked_reply"),ThreadPoolExecutor(2) as pool:
                 first,second=pool.map(worker,[1,2])
             self.assertEqual(first,second);self.assertEqual(len(calls),1)
-            with sqlite3.connect(p) as db:
+            with closing(sqlite3.connect(p)) as db, db:
                 for value in ({"id":"one"},{"id":"two"}):
                     self.assertEqual(shared.first_model_receipt(db,"model","x",value),{"id":"one"})
                 shared.put(db,"gold","x",{"id":"one"})

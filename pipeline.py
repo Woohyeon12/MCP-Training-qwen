@@ -34,6 +34,7 @@ def launch(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("check", help="Validate the public checkout without data or a GPU")
     for action, desc in (("verify", "Check the private release and its archives"),
                          ("restore", "Reconstruct the native execution layout"),
                          ("score", "Regrade saved responses on CPU")):
@@ -52,7 +53,9 @@ def main():
     args = parser.parse_args()
     if args.action == "run":
         return launch(args)
-    if args.action == "score":
+    if args.action == "check":
+        result = datasets.check_public()
+    elif args.action == "score":
         from tools.score import replay
         result = replay(args.data, args.predictions)
     else:

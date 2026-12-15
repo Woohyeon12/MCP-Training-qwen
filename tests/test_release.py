@@ -11,6 +11,24 @@ from tools.wording import loader
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_public_mirror(self):
+        spec = datasets.layout()
+        result = datasets.check_public()
+        self.assertEqual(result["verified_copies"], sum(map(len, spec["sources"].values())))
+        self.assertEqual(result["stages"], sorted(spec["stages"]))
+
+    def test_duplicate_native_target_and_unbound_stage(self):
+        spec = datasets.layout()
+        first = next(iter(spec["sources"].values()))
+        with patch.object(datasets, "layout", return_value=spec):
+            first.append(first[0])
+            with self.assertRaisesRegex(ValueError, "Duplicate native"):
+                datasets.check_public()
+            first.pop()
+            spec["stages"]["bad"] = "project/absent.py"
+            with self.assertRaisesRegex(ValueError, "Unmapped stage"):
+                datasets.check_public()
+
     def test_native_paths_and_stage_bindings(self):
         layout = datasets.layout()
         targets = set()

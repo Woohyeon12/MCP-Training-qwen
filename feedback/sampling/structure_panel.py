@@ -1,7 +1,6 @@
 """오답 집계와 같은 구조·판단 기회를 가진 원본 학습 행을 선택한다. 호출은 추가·축소하지 않는다."""
 from collections import Counter, defaultdict
 import json
-import fcntl
 import tempfile
 from pathlib import Path
 
@@ -126,6 +125,8 @@ def panel(cycle):
 
 
 def ensure_sources(cycle,parent):
+    import fcntl  # Only the Linux training worker locks this panel.
+
     stage=workspace(cycle);stage.mkdir(exist_ok=True,parents=True)
     with (stage/"structure-panel.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)

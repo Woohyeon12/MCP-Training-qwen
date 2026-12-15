@@ -108,8 +108,17 @@ def build(cycle,parent,version,slot):
     train["tool_call_fraction"]=train["tool_call_tokens"]/train["completion_tokens"]
     for f in ("data/val.i32","data/val.index.json","delivery/val.messages.jsonl"):
         path=out/f;origin=SOURCE/f
-        if not path.exists():path.symlink_to(origin)
-        if not path.is_symlink() or path.resolve(strict=True)!=origin.resolve(strict=True):raise ValueError("Validation reference changed")
+        if os.name == "nt":
+            # Unprivileged Windows users may create hard links on the same volume.
+            if not path.exists():
+                path.hardlink_to(origin)
+            if not path.samefile(origin):
+                raise ValueError("Validation reference changed")
+        else:
+            if not path.exists():
+                path.symlink_to(origin)
+            if not path.is_symlink() or path.resolve(strict=True) != origin.resolve(strict=True):
+                raise ValueError("Validation reference changed")
     order_log=log/(version+"-order.jsonl.gz");archive(order_log,({"id":k} for k in order))
     by_id={x["id"]:x for x in hist};subsets={}
     for count in CFG["values"]["train_examples"]:

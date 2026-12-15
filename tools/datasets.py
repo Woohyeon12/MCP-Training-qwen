@@ -139,6 +139,43 @@ def original(package, row):
                 yield src
 
 
+def check_public():
+    """Verify code, stage bindings and the public catalogue without training data."""
+    spec = layout()
+    if not spec["sources"] or not spec["stages"]:
+        raise ValueError("The published runtime layout is empty")
+    with tempfile.TemporaryDirectory(prefix="mcp-check-") as folder:
+        work = Path(folder)
+        targets = {}
+        for name, mappings in spec["sources"].items():
+            source = inside(PUBLIC, name)
+            if not source.is_file() or not isinstance(mappings, list) or not mappings:
+                raise ValueError(f"Missing source or destinations: {name}")
+            if name.endswith(".py"):
+                compile(source.read_bytes(), name, "exec")
+            for native in mappings:
+                path = destination(work, native)
+                if path in targets:
+                    raise ValueError(f"Duplicate native destination: {native}")
+                targets[path] = source
+        for stage, binding in spec["stages"].items():
+            entry = binding["entry"] if isinstance(binding, dict) else binding
+            if destination(work, entry) not in targets:
+                raise ValueError(f"Unmapped stage: {stage}")
+        catalogue = inside(PUBLIC, spec["scoring_catalog"])
+        if not json.loads(catalogue.read_bytes()):
+            raise ValueError("Empty scoring catalogue")
+        materialize_code(work, set())
+        for target, source in targets.items():
+            if sha(target) != sha(source):
+                raise ValueError(f"Runtime copy differs: {source.name}")
+    return {
+        "sources": len(spec["sources"]),
+        "verified_copies": len(targets),
+        "stages": sorted(spec["stages"]),
+    }
+
+
 def materialize_code(work, owned):
     for name, destinations in layout()["sources"].items():
         for native in destinations:

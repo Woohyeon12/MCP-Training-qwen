@@ -183,6 +183,7 @@
 | 파일 | 역할 |
 |---|---|
 | [evaluation/policy/benchmark.py](evaluation/policy/benchmark.py) | 고정 1,500개 입력을 실제 어댑터로 실행하고 문항별 출력·지표를 봉인 |
+| [evaluation/policy/feedback_eval.py](evaluation/policy/feedback_eval.py) | 한 번에 요청한 도구 호출을 순서와 무관하게 중복 횟수까지 비교 |
 | [evaluation/policy/policy_client.py](evaluation/policy/policy_client.py) | 수정한 결정 파서와 기존 실행 프롬프트로 고정 벤치마크를 구동 |
 | [evaluation/policy/policy_decisions.py](evaluation/policy/policy_decisions.py) | 완전한 모델 출력에서 도구 호출과 종료를 판독하고 원본 근거로 재채점 |
 | [evaluation/policy/score.py](evaluation/policy/score.py) | 동결 이력에서 독립적으로 생성한 다음 행동을 문항 단위로 평가 |
@@ -214,6 +215,7 @@
 | 파일 | 역할 |
 |---|---|
 | [tests/__init__.py](tests/__init__.py) | 학습·검수 테스트 모음을 Python 패키지로 인식시킴 |
+| [tests/review_fixture.py](tests/review_fixture.py) | 두 단계의 가상 조회로 리뷰와 보관 기록을 검사하는 예시 |
 | [tests/test_adaptive_review.py](tests/test_adaptive_review.py) | 훈련 오답의 근거를 진단하고 OSS가 생성기 프롬프트 편집안을 작성·검수 동작을 단위 사례로 검증 |
 | [tests/test_balanced_turn.py](tests/test_balanced_turn.py) | 오류 유형·깊이별 균형 교정 동작을 단위 사례로 검증 |
 | [tests/test_cot_quota.py](tests/test_cot_quota.py) | 100개 실제 편집·심사 통과 기준 동작을 단위 사례로 검증 |

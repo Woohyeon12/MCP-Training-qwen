@@ -3,6 +3,9 @@
     "evaluation/policy/benchmark.py": [
       "project/src/benchmark1500.py"
     ],
+    "evaluation/policy/feedback_eval.py": [
+      "project/refinement/feedback_eval.py"
+    ],
     "evaluation/policy/policy_client.py": [
       "project/src/policy_client.py"
     ],
@@ -370,6 +373,9 @@
     ],
     "tests/__init__.py": [
       "project/tests/__init__.py"
+    ],
+    "tests/review_fixture.py": [
+      "project/tests/review_fixture.py"
     ],
     "tests/test_adaptive_review.py": [
       "project/tests/test_adaptive_review.py"
