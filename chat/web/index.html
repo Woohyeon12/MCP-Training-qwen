@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light"><meta name="theme-color" content="#20282d"><title>MCP TEST</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body><div class="shell">
+<aside id="sidebar" aria-label="대화 탐색"><div class="brand"><strong>MCP TEST</strong><button class="mobile-close" id="closeSide" aria-label="메뉴 닫기">×</button></div>
+<button id="newChat" class="new-chat"><span aria-hidden="true">＋</span>새 대화</button>
+<button id="savedQueries" class="history-item">저장한 조회 조건</button>
+<div class="side-caption">최근 대화</div><nav id="history"></nav>
+<div class="side-bottom"><div class="server-icon" aria-hidden="true">⌁</div><div><strong>KTL</strong><small id="sourceLabel">KTL 서버</small></div><i class="lamp" id="sideLamp"></i></div></aside>
+<main><header><button id="mobileMenu" class="mobile-toggle" aria-label="대화 메뉴 열기">☰</button>
+<div class="top-title"><strong>로컬 테스트</strong></div>
+<div class="top-actions"><button id="connection" class="status" title="서버 연결 상태 다시 확인"><i class="lamp"></i><span>연결 확인 중</span></button>
+<button id="toolbox" class="tool-button"><span class="grid-icon" aria-hidden="true"></span>도구 목록</button></div></header>
+<div id="scroll" class="scroll"><div class="content">
+<section class="welcome" id="welcome"><h1>조회와 분석</h1><p>PC 자료를 검색하고, 결과에서 표를 선택해 분석을 이어가세요.</p>
+<div class="cards" id="cards"></div></section>
+<div id="messages" aria-live="polite"></div></div></div>
+<footer><div class="compose-wrap"><div class="composer"><div id="resultFocus" hidden></div><label class="sr" for="question">35B에게 질문</label><textarea id="question" rows="2" maxlength="4000" placeholder="35B 모델에 보낼 질문을 입력하세요."></textarea>
+<div class="compose-row"><span class="model-label"><i></i>기본 35B</span><span id="modelStatus" class="model-status">상태 확인 중</span><button id="send" class="send" aria-label="질문 보내기" title="질문 보내기">↑</button></div></div>
+<div class="footnote"><span id="scopeLabel">PC 로컬 · 읽기 전용</span><span>Enter 전송 · Shift + Enter 줄바꿈</span></div></div></footer>
+</main></div><div class="scrim" id="scrim" hidden></div>
+<dialog id="panel"><div class="dialog-head"><div><span class="dialog-kicker" id="panelKicker"></span><h2 id="panelTitle"></h2></div><button id="closePanel" class="icon-button" aria-label="닫기">×</button></div><div id="panelBody"></div></dialog>
+<template id="cardTemplate"><button class="card"><span class="card-icon"></span><strong></strong><small></small><span class="card-arrow" aria-hidden="true">↗</span></button></template>
+</body></html>

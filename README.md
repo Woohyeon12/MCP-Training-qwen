@@ -1,5 +1,7 @@
 # MCP Training · Qwen
 
+브라우저에서 쓰는 [MCP TEST](chat/README.md)는 PC의 읽기 전용 SQLite와 SSH로 연결한 추론 서버를 사용한다. 아래의 표준 입출력 서버와 실행 환경이 다르다. 웹 화면, 대화 이력, 단계별 진행 표시와 내보내기는 [chat](chat/)에 있다.
+
 질문에 답하려면 자료가 필요한지 먼저 판단한다. 자료가 필요하면 읽기 전용 도구를 호출하고, 결과를 확인한 뒤 다음 행동을 선택한다. 데이터 생성, QLoRA SFT, GRPO, 평가, MCP 서버가 같은 [도구 정의](core/schema.py)와 [실행 상태 검사](core/trajectory.py)를 사용한다.
 
 ## 질문 처리
@@ -110,3 +112,4 @@ python pipeline.py serve
 | [serving](serving/) | 경로 결정, MCP 도구 등록, 계획 실행, 근거 요약과 결과 보관 |
 | [sources](sources/) | 로컬 문서, 재무·기술, 저자 소속과 기사 속 수치 조회 |
 | [tests](tests/) | 대화 분기, 근거 연결, 조기 종료, 분할 및 후보 선별 검사 |
+| [chat](chat/) | MCP TEST 웹 화면, SSH 연결, 로컬 자료 조회, 단계별 결과와 내보내기 |
