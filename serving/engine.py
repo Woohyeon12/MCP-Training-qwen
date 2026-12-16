@@ -1,0 +1,648 @@
+"""Shared execution engine for interactive and frozen offline data."""
+
+import json
+
+from core.operations import BUSINESS, LABELS, calculate
+from core.schema import COMPUTE, GOALS, validate
+from serving import sector
+from serving.indicators import display as observation_blocks
+from serving.query import Query
+from serving.summary import (
+    grouped_rows,
+    mixed_documents,
+    news_filter,
+    select_documents,
+    subjects,
+)
+from serving.verify import record_issues
+
+
+def structure(steps):
+    nodes = []
+    for i, s in enumerate(steps, 1):
+        op = s["op"]
+        after = (
+            s["from"] if isinstance(s.get("from"), list) else [s[k] for k in ("from", "right") if k in s]
+        )
+        depth = 1 + max([nodes[j - 1]["depth"] for j in after], default=0)
+        kind = (
+            "compute"
+            if op in COMPUTE
+            else "cache"
+            if op == "previous"
+            else "llm"
+            if op == "summary"
+            else "mcp"
+        )
+        nodes.append(
+            {
+                "id": i,
+                "depth": depth,
+                "after": after,
+                "kind": kind,
+                "tool": op,
+                "goal": GOALS.get(op, op),
+                "inputs": json.dumps({k: v for k, v in s.items() if k != "op"}, ensure_ascii=False),
+                "output": "대기",
+                "status": "미실행",
+                "calls": 0,
+            }
+        )
+    return {"max_depth": max(n["depth"] for n in nodes), "nodes": nodes}
+
+
+def table(title, rows, *, preview=200):
+    cols = list(
+        dict.fromkeys(k for row in rows for k in row if row.get(k) is not None or "size_code" in row)
+    )
+    labels = [
+        LABELS.get(k, "오른쪽 " + LABELS.get(k[6:], k[6:]) if k.startswith("right_") else k)
+        for k in cols
+    ]
+    if "sample_cn" in cols:
+        labels[cols.index("sample_cn")] = "근거 논문 ID 예시"
+        labels[cols.index("count")] = "논문 수"
+        labels[cols.index("basis")] = "기업 확인 기준"
+    if "media" in cols and "basis" in cols:
+        labels[cols.index("basis")] = "기업명 일치 위치"
+    if "mention" in cols:
+        labels[cols.index("mention")] = "본문 언급 부분"
+    if "subject" in cols:
+        labels[cols.index("subject")] = "검색 대상"
+    if "excerpt" in cols:
+        labels[cols.index("excerpt")] = "선택한 원문 문장"
+    if "cn" in cols and "basis" in cols:
+        labels[cols.index("basis")] = "검색어 일치 위치"
+    return {
+        "kind": "table",
+        "title": title,
+        "columns": labels,
+        "keys": cols,
+        "rowCount": len(rows),
+        "rows": [[r.get(k) for k in cols] for r in rows[:preview]],
+    }
+
+
+def ranking_summary(steps, data, trace):
+    """Display the denominator, verified ties and the outcome for every requested company."""
+    for idx, s in enumerate(steps, 1):
+        if s["op"] != "rank" or s.get("key") != "gap" or not data.get(idx):
+            continue
+        lead = [r for r in data[idx] if r["rank"] == 1 and "year" in r and "left" in r and "right" in r]
+        if not lead:
+            continue
+        source = steps[s["from"] - 1]
+        direction = "작은" if s.get("order") == "asc" else "큰"
+        title = f"출원 격차가 가장 {direction} 해"
+        if source["op"] == "filter" and source.get("key") == "gap":
+            title += f" · 조건 충족 {len(data[s['from']])}개 연도"
+        lines = [
+            f"{r['year']}년 · {r['left']} {r['left_count']:,}건, {r['right']} {r['right_count']:,}건 · 차이 {r['gap']:,}건"
+            for r in lead
+        ]
+        return [{"kind": "text", "title": title, "value": "\n".join(lines)}]
+    info = next((t for t in trace if t.get("coverage") and t["tool"] == "paper_companies"), None)
+    if not info:
+        return []
+    idx = info["planStep"]
+    stats = info["coverage"]
+    scope = steps[idx - 1]
+    names = {
+        "topic": "제목·키워드",
+        "text": "제목·키워드·초록",
+        "title": "제목",
+        "keyword": "키워드",
+        "abstract": "초록",
+    }
+    span = f"{info['years'][0]}~{info['years'][1]}년"
+    if scope.get("recent_years"):
+        span += f" (최신 발행연도 기준 {scope['recent_years']}년)"
+    if scope.get("latest"):
+        span += f" (최신 {scope['latest']}편 기준)"
+    lines = [
+        f"{span} · {names[scope.get('field', 'topic')]} 일치 {stats['scanned']}편 중 기업 소속 확인 {stats['linked']}편"
+    ]
+    rank = next((i for i, s in enumerate(steps, 1) if s["op"] == "rank" and s["from"] == idx), None)
+    winners = data.get(rank, [])
+    if winners:
+        lead = [r for r in winners if r["rank"] == 1]
+        lines.append(
+            ("공동 1위" if len(lead) > 1 else "1위")
+            + " · "
+            + ", ".join(r["company"] for r in lead)
+            + f" (기업별 {lead[0]['count']}편)"
+        )
+        if len(lead) == stats["companies"]:
+            lines.append(
+                "기업 소속을 확인한 범위에서 단독 최다 기업을 가릴 수 없습니다."
+                if len(lead) > 1
+                else "확인된 기업이 한 곳뿐이어서 다른 기업과의 우열은 알 수 없습니다."
+            )
+        news = next(
+            (i for i, s in enumerate(steps, 1) if s["op"] == "news" and s.get("from") == rank), None
+        )
+        if news:
+            executed = {
+                t["args"].get("term"): t for t in trace if t["planStep"] == news and not t.get("error")
+            }
+            for company in dict.fromkeys(r["company"] for r in winners):
+                hits = sum(r.get("company") == company for r in data.get(news, []))
+                status = (
+                    f"기사 {hits}건 표시"
+                    if hits
+                    else ("일치 기사 없음" if company in executed else "기사 조회 미확인")
+                )
+                counts = executed.get(company, {}).get("company_matches")
+                if counts and hits:
+                    status = (
+                        f"제목 {counts['제목']}건, 본문 언급 {counts['본문 언급']}건 중 {hits}건 표시"
+                    )
+                lines.append(f"{company} · {status}")
+    return [
+        {
+            "kind": "text",
+            "title": scope["term"] + " 논문 · 확인 가능한 기업 기준",
+            "value": "\n".join(lines),
+        }
+    ]
+
+
+def synthesis_blocks(docs, report):
+    cited = report["excerpts"]
+    references = []
+    for i, excerpt in cited.items():
+        doc = docs[i - 1]
+        references.append(
+            {
+                "title": f"[{i}] " + doc["title"],
+                "origin": "논문" if "cn" in doc else doc["media"],
+                "period": doc.get("year") or doc.get("date"),
+                "cn": doc.get("cn"),
+                "excerpt": excerpt,
+                "url": doc.get("url"),
+            }
+        )
+    links = table("인용한 논문·기사와 근거 문장", references)
+    links.update(rowLinks=[r["url"] for r in references], fold=True)
+    papers = sum(bool(d.get("cn")) for d in docs)
+    title = f"논문 초록 {papers}편 · 기사 본문 {len(docs) - papers}건 대조"
+    return [{"kind": "text", "title": title, "value": report["text"]}, links]
+
+
+def run(
+    steps,
+    reader,
+    previous=None,
+    generate=None,
+    notify=None,
+    select_values=None,
+    *,
+    verify_scope=False,
+    frames=None,
+    advice=False,
+    synthesis=None,
+    search_options=None,
+):
+    validate({"steps": steps})
+    q = Query(reader, **(search_options or {}))
+    plan = structure(steps)
+    if steps[-1].get("target") == "synthesis":
+        plan["nodes"][-1]["goal"] = "요구사항과 선행 근거 종합"
+    if q.sector_report:
+        plan["nodes"][-1].update(
+            goal="기업별 자료 대조 및 보고서", kind="llm" if synthesis else "compute"
+        )
+        for node in plan["nodes"][1:-1]:
+            node["goal"] = sector.LABEL[node["tool"]] + " · 기업별 전체 일치 수 및 최신 예시"
+    if notify:
+        notify(plan)
+    data = {}
+    searches = {}
+    filters = {}
+    blocked = set()
+    blocks = []
+    highlights = []
+    result = []
+    for i, s in enumerate(steps, 1):
+        op = s["op"]
+        q.step = i
+        node = plan["nodes"][i - 1]
+        start = len(q.trace)
+        if s.get("target") not in {"synthesis", "company_report"} and any(
+            x not in data or not data[x] for x in node["after"]
+        ):
+            node["status"] = "선행 표 없음"
+            blocked.add(i)
+            absent = [str(x) for x in node["after"] if not data.get(x)]
+            q.warnings.append(f"{i}단계에 필요한 {', '.join(absent)}번 조회 결과가 없습니다.")
+            continue
+        multiple = isinstance(s.get("from"), list)
+        parent = [] if multiple else data.get(s.get("from"), [])
+        try:
+            if op == "previous":
+                if not previous:
+                    raise ValueError("이전 표가 없거나 보관 시간이 지났습니다.")
+                rows = previous["rows"]
+                q.notes.extend(previous["sources"])
+                if previous.get("selection"):
+                    searches[i] = previous["selection"]
+                if previous.get("news_filter"):
+                    filters[i] = previous["news_filter"]
+            elif op == "rollup":
+                if s["from"] in blocked or s["from"] not in searches:
+                    raise ValueError(
+                        "원본 검색 조건을 한 가지로 확정할 수 없습니다. 문서 검색 표를 선택해 주세요."
+                    )
+                before = len(q.warnings)
+                source = searches[s["from"]]
+                kind = source["name"]
+                args = source["args"]
+                metric = s.get("key", "count")
+                group = s.get("by", "total")
+                rows = q.rollup(s, source)
+                hits = sum(r["count"] for r in rows)
+                if len(q.warnings) > before:
+                    blocked.add(i)
+                searches[i] = source
+                if kind == "news":
+                    filters[i] = args
+                subject = {"papers": "논문", "patents": "특허 문서", "news": "기사"}[kind]
+                unit = {"total": "전체", "year": "연도별", "month": "월별", "media": "언론사별"}[group]
+                node["goal"] = (
+                    f"{unit} {subject} "
+                    + ("피인용 통계" if metric == "citations" else "건수")
+                    + f" · 전체 {hits:,}건 기준"
+                )
+                if metric == "citations" and not any(r["n"] for r in rows):
+                    raise ValueError("피인용 수가 확인된 논문이 없습니다.")
+            elif op in COMPUTE:
+                if any(dep in blocked for dep in node["after"]):
+                    raise ValueError("일부 로컬 자료가 누락돼 집계하지 않았습니다.")
+                rows = calculate(s, parent, data.get(s.get("right")))
+                if op in ("rank", "filter", "compare", "share") and s["from"] in filters:
+                    filters[i] = filters[s["from"]]
+                if op == "compare":
+                    q.notes.append("직전 달·연도가 없는 행은 비교 제외. 전기 0건은 증감률 미표시.")
+                if op == "rank":
+                    q.notes.append("동률은 같은 순위로 표시합니다.")
+            elif op == "news_values":
+                candidates = q.fetch(s, [])
+                if not candidates:
+                    raise ValueError(
+                        "해당 기간 기사에서 지표와 관측 기간이 함께 적힌 수치를 찾지 못했습니다."
+                    )
+                if not select_values:
+                    raise ValueError("원문을 대조할 모델이 연결되지 않았습니다.")
+                result, note = select_values(s, candidates)
+                data[i] = result
+                if note:
+                    q.warnings.append(note)
+                if result:
+                    blocks.extend(observation_blocks(result, table, conflicted=bool(note)))
+                    if len(result) < 2:
+                        q.warnings.append("한 기간만 확인되어 추이를 판단하지 않았습니다.")
+                node.update(
+                    status="일부 확인" if q.warnings else "완료",
+                    output=f"원문 대조 후 {len(result)}개 기간 확인",
+                )
+                continue
+            elif op == "summary":
+                if q.sector_report:
+                    highlights, result, subset, missing = sector.overview(steps, data, q.trace, table)
+                    if missing:
+                        q.warnings.append("조회 범위 미확인 · " + ", ".join(missing))
+                    meta = {
+                        "cited": len(result),
+                        "companies": len(result),
+                        "matchedSample": len(subset[1]),
+                    }
+                    if synthesis:
+                        node.update(kind="llm", calls=1)
+                        try:
+                            selected, detail = synthesis(
+                                steps, subset, plan, q.notes, facts=highlights[0]["value"]
+                            )
+                            node["calls"] = detail["calls"]
+                            if detail.get("warning"):
+                                q.warnings.append(detail["warning"])
+                            if detail["written"]:
+                                highlights[0].update(title="집계 검산", fold=True)
+                                highlights = selected + highlights
+                            else:
+                                highlights.extend(selected)
+                            meta["interpretation"] = detail
+                        except ValueError as exc:
+                            q.warnings.append("집계 결과만 표시합니다. 근거 해석 보류 · " + str(exc))
+                    node.update(
+                        status="일부 확인" if blocked or q.warnings or q.omissions else "완료",
+                        output=f"기업 {len(result)}곳 대조",
+                        analysis=meta,
+                    )
+                    if frames is not None and not missing and len(steps) > 2:
+                        frames[i] = {
+                            "rows": result,
+                            "sources": list(dict.fromkeys(q.notes)),
+                            "result_complete": True,
+                        }
+                    continue
+                if s.get("target") == "synthesis":
+                    if not synthesis:
+                        raise ValueError("종합 답변에는 질문 원문과 요구사항이 필요합니다.")
+                    status = "일부 확인" if blocked or q.omissions or q.warnings else "완료"
+                    node["calls"] = 1
+                    highlights, meta = synthesis(steps, data, plan, q.warnings + q.omissions + q.notes)
+                    node.update(
+                        status=status,
+                        output=f"근거 {meta['cited']}건 인용",
+                        evidenceCount=meta["cited"],
+                        analysis=meta,
+                    )
+                    continue
+                if not generate:
+                    raise ValueError("요약 모델이 연결되지 않았습니다.")
+                if multiple:
+                    if any(n in blocked for n in node["after"]):
+                        raise ValueError("대상별 조회 범위가 불완전해 비교를 보류했습니다.")
+                    if s["target"] == "mixed":
+                        docs = mixed_documents(steps, data, node["after"])
+                        highlights = synthesis_blocks(docs, generate(docs))
+                        result = docs
+                        node.update(
+                            goal="논문·뉴스 종합 분석",
+                            output=highlights[0]["title"],
+                            status="완료",
+                            calls=1,
+                        )
+                        continue
+                    parent = grouped_rows(steps, data, node["after"])
+                    result = parent
+                target = s.get("target")
+                partial = None
+                if not target:
+                    if all("cn" in r for r in parent):
+                        target = "papers"
+                    elif all("uid" in r for r in parent):
+                        target = "articles"
+                if target in {"papers", "articles"}:
+                    limit = (10 if advice else 4) if target == "articles" else 8
+                    docs = select_documents(parent, target, limit=limit)
+                    report = generate(docs)
+                    value = report["text"] if isinstance(report, dict) else report
+                    excerpts = report["excerpts"] if isinstance(report, dict) else {}
+                    partial = report.get("partial") if isinstance(report, dict) else None
+                    if partial:
+                        q.warnings.append(partial)
+                    node["evidenceCount"] = len(excerpts)
+                    groups = subjects(docs)
+                    if target == "papers":
+                        title = f"논문 내용 요약 · 조회 {len(parent)}편 중 초록 {len(docs)}편 기준"
+                        missing = sum(len((r.get("abstract") or "").strip()) < 50 for r in parent)
+                        if missing:
+                            title += f" · 초록 부족 {missing}편 제외"
+                        links = table(
+                            "근거 논문과 검색어 일치 위치",
+                            [
+                                {
+                                    "title": f"[{n}] " + r["title"],
+                                    "subject": r.get("subject"),
+                                    "year": r.get("year"),
+                                    "cn": r["cn"],
+                                    "basis": r.get("basis"),
+                                    "excerpt": excerpts.get(n),
+                                }
+                                for n, r in enumerate(docs, 1)
+                            ],
+                        )
+                        node["goal"] = "논문 초록 요약"
+                    else:
+                        title = (
+                            f"기사 내용 요약 · 본문 {len(docs)}건 중 {len(excerpts)}건만 확인"
+                            if partial
+                            else f"기사 내용 요약 · 본문 {len(docs)}건 기준"
+                        )
+                        if isinstance(report, dict) and report.get("extractive"):
+                            title = f"기사 핵심 문장 · 원문 발췌 {len(docs)}건"
+                            if not partial:
+                                partial = "기사 요약의 근거가 부족해 원문을 발췌했습니다."
+                                q.warnings.append(partial)
+                        proposing = isinstance(report, dict) and report.get("advice")
+                        if proposing:
+                            title = f"사업 방향 제안 · 기사 {len(docs)}건 검토 · {len(excerpts)}건 인용"
+                        linked = {n: r for n, r in enumerate(docs, 1) if not proposing or n in excerpts}
+                        links = table(
+                            "제안의 근거 기사" if proposing else "요약에 사용한 기사",
+                            [
+                                {
+                                    "title": f"[{n}] " + r["title"],
+                                    "subject": r.get("subject"),
+                                    "date": r.get("date"),
+                                    "media": r.get("media"),
+                                    "excerpt": excerpts.get(n),
+                                }
+                                for n, r in linked.items()
+                            ],
+                        )
+                        links.update(rowLinks=[r.get("url") for r in linked.values()])
+                        node["goal"] = "기사 근거와 사업 제안" if proposing else "기사 본문 요약"
+                    if len(groups) > 1:
+                        what, unit = ("논문 초록", "편") if target == "papers" else ("기사 본문", "건")
+                        node["goal"] = what + " 비교"
+                        sizes = [
+                            name + " " + str(sum(d["subject"] == name for d in docs)) + unit
+                            for name in groups
+                        ]
+                        title = node["goal"] + " · " + " / ".join(sizes)
+                        if target == "papers":
+                            q.notes.append(
+                                "검색 대상별로 반환된 최신 논문에서 초록이 있고 중복되지 않은 자료를 골랐습니다. 초록에만 검색어가 있는 논문은 후순위입니다."
+                            )
+                    links["fold"] = True
+                    highlights = [{"kind": "text", "title": title, "value": value}, links]
+                else:
+                    # Do not interpret the first eight months of a count series as eight documents.
+                    is_series = all("period" in r and "count" in r for r in parent)
+                    if is_series and s.get("target") != "table":
+                        raise ValueError(
+                            "기간별 건수에는 기사 본문이 없습니다. 기사 조회 또는 표 요약을 선택하세요."
+                        )
+                    if is_series and len(parent) > 200:
+                        raise ValueError("집계표 요약은 200행 이내로 범위를 좁혀 주세요.")
+                    sample = parent if is_series else parent[:8]
+                    title = (
+                        f"기간별 기사 수 요약 · {len(parent)}행"
+                        if is_series
+                        else f"조회 {len(parent)}건 중 앞 {len(sample)}건 요약"
+                    )
+                    value = generate(sample)
+                    blocks.append({"kind": "text", "title": title, "value": value})
+                node.update(output=title, status="일부 확인" if partial else "완료", calls=1)
+                continue
+            else:
+                if op in {"ipc", "unique_filings"} and any(dep in blocked for dep in node["after"]):
+                    raise ValueError("기업 범위가 확정되지 않아 집계하지 않았습니다.")
+                before = len(q.warnings)
+                rows = q.fetch(s, parent)
+                if len(q.warnings) > before:
+                    blocked.add(i)
+            if len(rows) > 5000:
+                raise ValueError("반환량이 큽니다. 조건을 좁혀 주세요.")
+            selections = q.selections.get(i, [])
+            if len(selections) == 1:
+                kind, args = selections[0]
+                searches[i] = {"name": kind, "args": {k: v for k, v in args.items() if k != "limit"}}
+            if len(q.filters.get(i, [])) == 1:
+                filters[i] = q.filters[i][0]
+            if any(dep in blocked for dep in node["after"]):
+                blocked.add(i)
+            data[i] = rows
+            result = rows
+            if not rows and op not in {"filter", "join"}:
+                q.warnings.append(f"{i}단계에서 일치 자료를 확인하지 못했습니다.")
+                blocked.add(i)
+            label = node["goal"] + f" · {len(rows):,}행"
+            if op == "news_counts" and s.get("term"):
+                label = s["term"] + " · " + label
+            if op == "papers" and "term" in s:
+                hits = next((t["matched"] for t in q.trace[start:] if "matched" in t), None)
+                order = "피인용 순위 · 동률 포함 " if "top_cited" in s else ""
+                label = (
+                    s["term"]
+                    + " 논문 · "
+                    + (f"일치 {hits:,}편 중 " if hits is not None else "")
+                    + order
+                    + f"{len(rows)}편 조회"
+                )
+            hits = next((t.get("matched") for t in q.trace[start:] if "matched" in t), None)
+            if op in ("news", "patents") and hits is not None and i in searches:
+                label = f"{node['goal']} · 전체 {hits:,}건 일치 · {len(rows):,}건 표시"
+            if op == "rollup" and s.get("key") == "citations":
+                label += f" · 피인용 수 확인 {sum(r['n'] for r in rows):,}편"
+            if len(rows) > 200:
+                label += " (화면에는 앞 200행)"
+            if op == "filter" and not rows:
+                label += " · 조건 충족 없음"
+            if rows and any(rows):
+                if op == "news" and parent and "sample_cn" in parent[0]:
+                    # Keep the complete article rows in the report for evidence and follow-ups.
+                    visible = [
+                        {
+                            k: r.get(k)
+                            for k in ("title", "company", "basis", "date", "media", "mention", "url")
+                        }
+                        for r in rows
+                    ]
+                    blocks.append(table("선정 기업의 뉴스 · " + str(len(rows)) + "건", visible))
+                else:
+                    blocks.append(table(label, rows))
+                blocks[-1]["step"] = i
+                if op == "join" and s["from"] in searches and s["right"] in searches:
+                    for key, source_id in (("count", s["from"]), ("right_count", s["right"])):
+                        term = searches[source_id]["args"].get("term")
+                        if term and key in blocks[-1]["keys"]:
+                            blocks[-1]["columns"][blocks[-1]["keys"].index(key)] = term + " 건수"
+                    if s.get("how", "inner") == "inner":
+                        q.notes.append("조인 표에는 양쪽에서 확인된 공통 기간만 포함합니다.")
+                if op == "rollup" and s.get("key") == "citations":
+                    for key, name in (
+                        ("n", "피인용 수 확인"),
+                        ("count", "논문 수"),
+                        ("sum", "피인용 합계"),
+                        ("mean", "평균 피인용"),
+                    ):
+                        if key in blocks[-1]["keys"]:
+                            blocks[-1]["columns"][blocks[-1]["keys"].index(key)] = name
+                if frames is not None and i not in blocked:
+                    entry = {
+                        "rows": rows,
+                        "sources": list(dict.fromkeys(q.notes)),
+                        "result_complete": True,
+                    }
+                    if i in searches:
+                        entry["selection"] = searches[i]
+                        blocks[-1]["documentSource"] = searches[i]["name"]
+                        args = searches[i]["args"]
+                        if args.get("term"):
+                            blocks[-1]["searchTerm"] = args["term"]
+                            blocks[-1]["searchField"] = args.get("field")
+                        blocks[-1]["canCompareTerm"] = bool(
+                            args.get("term")
+                            and not args.keys() & {"codes", "entity", "months", "window"}
+                        )
+                    if i in filters:
+                        entry["news_filter"] = filters[i]
+                    frames[i] = entry
+                if op in ("news", "papers", "patents", "similar") and "title" in rows[0]:
+                    blocks[-1]["rowLinks"] = [r.get("url") for r in rows[:200]]
+            elif op == "filter":
+                blocks.append({"kind": "text", "title": label, "value": "조건에 맞는 행이 없습니다."})
+            missing = any(t.get("missing") for t in q.trace[start:])
+            if rows and "size_code" in rows[0] and op in ("business", "rank", "filter"):
+                # A valid ranking can still lack some of the requested columns for a winner.
+                narrowed = any(
+                    t.get("from") == i and t["op"] in {"rank", "filter", "stats"} for t in steps
+                )
+                if not narrowed:
+                    absent = {
+                        key: sum(r.get(key) in (None, "") for r in rows)
+                        for key in rows[0]
+                        if key in BUSINESS
+                    }
+                    detail = ", ".join(f"{BUSINESS[key]} {n}행" for key, n in absent.items() if n)
+                    if detail:
+                        missing = True
+                        q.omissions.append("미확인 또는 비교 제외 · " + detail)
+            node.update(status="일부 확인" if i in blocked or missing else "완료", output=label)
+            node["rowCount"] = len(rows)
+        except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+            why = str(exc) if isinstance(exc, ValueError) else "입력 열 또는 형식을 확인해 주세요."
+            node.update(status="중단", output=why)
+            blocked.add(i)
+            q.warnings.append(f"{i}단계 · {why}")
+        finally:
+            if op != "summary":
+                node["calls"] = len(q.trace) - start
+    tables = [b for b in blocks if b["kind"] == "table"]
+    if highlights:
+        for t in tables:
+            t["fold"] = True
+        blocks = highlights + blocks
+    elif len(tables) > 1:
+        for t in tables[:-1]:
+            t["fold"] = True
+    if steps[-1].get("target") not in {"synthesis", "company_report"}:
+        blocks = ranking_summary(steps, data, q.trace) + blocks
+    notes = list(dict.fromkeys(q.notes))
+    if notes:
+        blocks.append(
+            {"kind": "text", "title": "자료 범위와 계산 기준", "value": "\n".join(notes), "fold": True}
+        )
+    q.warnings.extend(q.omissions)
+    if verify_scope:
+        q.warnings.extend(record_issues(steps, data, sector_report=q.sector_report))
+    state = "partial" if blocked or q.warnings else "complete"
+    diagnostics = list(dict.fromkeys(q.warnings))
+    value = {
+        "state": state,
+        "heading": "조회·분석 결과" if state == "complete" else "확인 가능한 결과",
+        "blocks": blocks,
+        "note": " / ".join(diagnostics),
+        "executionPlan": plan,
+        "trace": q.trace,
+        "timing": {
+            "mcp_calls": len(q.trace),
+            "calculation_count": sum(
+                n["kind"] == "compute" and n["status"] == "완료" for n in plan["nodes"]
+            ),
+        },
+    }
+    output = {"rows": result, "sources": notes, "result_complete": state == "complete" and bool(result)}
+    selection = news_filter(q.trace)
+    if selection:
+        output["news_filter"] = selection
+    if frames and state == "complete":
+        latest = frames[max(frames)]
+        if latest.get("selection"):
+            output["selection"] = latest["selection"]
+        if latest.get("news_filter"):
+            output["news_filter"] = latest["news_filter"]
+    return value, output

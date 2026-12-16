@@ -1,2 +1,0 @@
-# Several upstream modules are hash-pinned. Preserve their original bytes on checkout.
-* -text

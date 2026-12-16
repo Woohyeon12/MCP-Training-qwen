@@ -1,68 +1,129 @@
-"""Manage the published Qwen MCP data generation, training and evaluation stages."""
+"""Command line entry point. Heavy training and MCP imports stay in their own process."""
+
 import argparse
 import json
-import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
-from tools import datasets
+from settings import CONFIG, HOME, checksum, fingerprint, read, write
 
 
-def launch(args):
-    stage = datasets.layout()["stages"][args.stage]
-    if isinstance(stage, str):
-        stage = {"entry": stage}
-    entry = datasets.destination(args.work.resolve(), stage["entry"])
-    flags = args.arguments[1:] if args.arguments[:1] == ["--"] else args.arguments
-    command = [args.python, "-B", str(entry), *stage.get("args", []), *flags]
-    if args.show:
-        print(shlex.join(command))
-        return 0
-    if not entry.is_file():
-        raise FileNotFoundError(f"Restore the data and code into --work first: {entry}")
-    env = os.environ.copy()
-    base = args.work.resolve() / datasets.PROJECT
-    paths = [str(base / folder) for folder in ("src", "refinement", "ops")]
-    if env.get("PYTHONPATH"):
-        paths.append(env["PYTHONPATH"])
-    env["PYTHONPATH"] = os.pathsep.join(paths)
-    return subprocess.run(command, cwd=entry.parent, env=env).returncode
+def arguments():
+    parser = argparse.ArgumentParser(description="MCP data, policy learning and serving")
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("serve", help="Run the read-only stdio MCP server")
+    for name in ("generate", "audit", "export", "sft", "grpo", "train"):
+        cmd = actions.add_parser(name)
+        cmd.add_argument("--data", type=Path, required=True, help="Directory of private frozen splits")
+        cmd.add_argument("--test", type=Path, required=True, help="Independent locked test.json.gz")
+        if name == "generate":
+            cmd.add_argument("--briefs", type=Path, required=True)
+            cmd.add_argument(
+                "--feedback", type=Path, help="Training-pool probes.jsonl from a previous run"
+            )
+        if name == "export":
+            cmd.add_argument("--output", type=Path, required=True)
+        if name in {"sft", "grpo", "train"}:
+            cmd.add_argument("--base", type=Path, required=True, help="Local Qwen MoE model directory")
+            cmd.add_argument("--run", type=Path, required=True, help="One directory per experiment")
+    return parser.parse_args()
+
+
+def bind_run(args, cfg, manifest):
+    base = args.base.resolve()
+    if not (base / "config.json").is_file():
+        raise ValueError("Expected a local model with config.json")
+    run = args.run.resolve()
+    job = {
+        "data": str(args.data.resolve()),
+        "locked": str(args.test.resolve()),
+        "base_model": str(base),
+        "manifest": fingerprint(manifest),
+        "model_config": checksum(base / "config.json"),
+        "config": {k: v for k, v in cfg.items() if k not in {"generation", "serve"}},
+    }
+    record = run / "job.json"
+    if record.exists():
+        if job != read(record):
+            raise ValueError("Changed dataset, model or parameters. Use a new run directory")
+    elif args.action == "grpo":
+        raise ValueError("Run SFT first")
+    elif run.exists() and any(run.iterdir()):
+        raise ValueError("Refusing to overwrite unrelated outputs")
+    else:
+        write(record, job)
+    return run, job
+
+
+def fit(args, cfg, report):
+    if args.action == "train":
+        # Release every CUDA allocation between stages, including fused kernel buffers.
+        flags = ["--data", args.data, "--test", args.test, "--base", args.base, "--run", args.run]
+        for phase in ("sft", "grpo"):
+            subprocess.run([sys.executable, HOME / "pipeline.py", phase, *flags], check=True)
+        return
+    run, job = bind_run(args, cfg, report)
+    import unsloth  # noqa: F401 - patch before importing Transformers and PEFT
+
+    if args.action == "sft":
+        from transformers import AutoTokenizer
+
+        from training.dataset import prepare
+        from training.sft import train
+
+        root = run / "sft"
+        if not (root / "training.json").exists():
+            tokenizer = AutoTokenizer.from_pretrained(job["base_model"], local_files_only=True)
+            prepare(tokenizer, args.data, root, cfg, job["base_model"])
+        train(SimpleNamespace(run=root), read(root / "training.json"))
+    else:
+        if not (run / "sft/adapter/fit-report.json").is_file():
+            raise ValueError("Missing completed SFT adapter")
+        from training.pipeline import execute
+
+        execute(run, job)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(dest="action", required=True)
-    sub.add_parser("check", help="Validate the public checkout without data or a GPU")
-    for action, desc in (("verify", "Check the private release and its archives"),
-                         ("restore", "Reconstruct the native execution layout"),
-                         ("score", "Regrade saved responses on CPU")):
-        cmd = sub.add_parser(action, help=desc)
-        cmd.add_argument("--data", type=Path, required=True)
-        if action == "restore":
-            cmd.add_argument("--work", type=Path, required=True)
-        if action == "score":
-            cmd.add_argument("--predictions", type=Path, help="Complete JSONL or JSONL.GZ; defaults to saved alpha")
-    run = sub.add_parser("run", help="Run a generation, training or evaluation stage after restore")
-    run.add_argument("--work", type=Path, required=True)
-    run.add_argument("--show", action="store_true", help="Print the resolved command without running it")
-    run.add_argument("--python", default=sys.executable, help="Interpreter for the native stage")
-    run.add_argument("stage", choices=sorted(datasets.layout()["stages"]))
-    run.add_argument("arguments", nargs=argparse.REMAINDER, help="Arguments for the native stage, after --")
-    args = parser.parse_args()
-    if args.action == "run":
-        return launch(args)
-    if args.action == "check":
-        result = datasets.check_public()
-    elif args.action == "score":
-        from tools.score import replay
-        result = replay(args.data, args.predictions)
+    args = arguments()
+    if args.action == "serve":
+        from serving.server import mcp
+
+        mcp.run(transport="stdio")
+        return
+    from generation.dataset import audit, cases
+
+    cfg = read(CONFIG)
+    if args.action == "generate":
+        from generation.build import build
+
+        report = build(args.briefs, args.data, args.test, cfg, args.feedback)
     else:
-        result = datasets.verify(args.data, getattr(args, "work", None))
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
+        report = audit(args.data, args.test, cfg)
+        if args.action == "export":
+            from training.dataset import export
+
+            for part in ("train", "validation"):
+                export(cases(args.data / f"{part}.json.gz"), args.output / part)
+        elif args.action in {"train", "sft", "grpo"}:
+            receipt = args.data / "manifest.json"
+            if not receipt.is_file():
+                raise ValueError("No source manifest. Keep the original manifest with the frozen splits")
+            saved = read(receipt)
+            if "locked_sha256" in saved:
+                if saved["locked_sha256"] != report["parts"]["test"]["sha256"]:
+                    raise ValueError("Changed test panel")
+                for part in ("train", "validation", "pool", "unseen"):
+                    if saved["sha256"][part + ".json.gz"] != report["parts"][part]["sha256"]:
+                        raise ValueError("Changed data split: " + part)
+            elif saved != report:
+                raise ValueError("Unknown or changed dataset manifest")
+            fit(args, cfg, report)
+            return
+    print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
