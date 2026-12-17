@@ -1,50 +1,50 @@
 import {catalog} from './live.mjs';
-import {dialogueForQuestion,recentHistory,validReference} from '../web/dialogue.mjs';
+import {recentHistory, selectedTable} from '../web/dialogue.mjs';
 
-async function answer(mcp,question,dialogue,model,progress,onPlan,compareTerm,onUpdate){
-  const memory=dialogueForQuestion(question,dialogue);
-  const history=recentHistory(question,dialogue?.history);
-  const reference=!memory.selected&&validReference(question,dialogue?.reference);
-  if(compareTerm!==undefined&&(!memory.selected||typeof compareTerm!=='string'||!compareTerm.trim()||compareTerm.length>100))
-    throw Error('원본 결과와 비교할 검색어를 확인하세요.');
-  progress('35B가 질문에 필요한 조회와 계산을 계획하고 있습니다.');
-  const result=await mcp.call('ask_ktl_alpha',{question,model,context:memory.reportKey||'',
-    ...(history.length?{history}:{}),...(reference?{reference}:{}),...(compareTerm?{compare_term:compareTerm}:{})},onPlan,onUpdate);
-  if(result.sourceMode!=='local'||result.model!==model)throw Error('실행 모델 또는 자료 출처를 확인할 수 없습니다.');
-  return result;
+export function retiredModel(request) {
+  return request?.kind === 'compare_models' || request?.model === 'lora' || request?.args?.model === 'lora';
 }
 
-export async function respond(mcp,req,progress=()=>{},onPlan,onModel,onUpdate){
-  if(!['alpha','compare_models'].includes(req.kind)){
-    const tool=catalog(await mcp.connect()).find(t=>t.id===req.kind);
-    if(!tool)throw Error('PC 로컬 도구 목록에서 선택해 주세요.');
-    const args=req.args??{};
-    if(typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!tool.fields.some(f=>f.key===k)))
-      throw Error('도구의 입력 항목을 확인하세요.');
-    progress('PC에서 자료를 읽고 계산합니다.');
-    const result=await mcp.call(tool.id,args,onPlan,onUpdate);
-    if(result.sourceMode!=='local')throw Error('PC 로컬 응답을 확인할 수 없습니다.');
-    return result;
+// A saved result is a candidate in history. Only a manual selection pins a table.
+function planRequest({question, dialogue, compareTerm}) {
+  if (typeof question !== 'string' || !question.trim() || question.trim().length > 4000) {
+    throw Error('질문은 1~4,000자로 입력해 주세요.');
   }
-  const question=String(req.question||'').trim();
-  if(!question||question.length>4000)throw Error('질문은 1~4,000자로 입력해 주세요.');
-  if(req.kind==='alpha')return answer(mcp,question,req.dialogue,'base',progress,onPlan,req.compareTerm,onUpdate);
-
-  // GPU 1 is shared. Each model keeps only its own verified report key.
-  const models=[];
-  for(const model of ['base','lora']){
-    const started=performance.now();
-    onModel?.({model,state:'running'});
-    let value;
-    try{
-      value=await answer(mcp,question,req.dialogues?.[model],model,
-        text=>onModel?.({model,state:'running',text}),plan=>onPlan?.(plan,model));
-    }catch(error){
-      value={state:'runtime_error',heading:'모델 실행 오류',note:error.message,blocks:[],trace:[]};
+  const context = selectedTable(dialogue);
+  const history = recentHistory(dialogue?.history);
+  const args = {question: question.trim(), model: 'base', context};
+  if (history.length) args.history = history;
+  if (compareTerm !== undefined) {
+    if (!context || typeof compareTerm !== 'string' || !compareTerm.trim() || compareTerm.length > 100) {
+      throw Error('원본 결과와 비교할 검색어를 확인하세요.');
     }
-    const result={model,state:'done',elapsedMs:Math.round(performance.now()-started),answer:value};
-    models.push(result);
-    onModel?.(result);
+    args.compare_term = compareTerm.trim();
   }
-  return {revision:5,kind:'compare_models',models};
+  return args;
+}
+
+async function toolRequest(mcp, {kind, args = {}}) {
+  const tool = catalog(await mcp.connect()).find(item => item.id === kind);
+  if (!tool) throw Error('PC 로컬 도구 목록에서 선택해 주세요.');
+  const fields = new Set(tool.fields.map(field => field.key));
+  if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k => !fields.has(k))) {
+    throw Error('도구의 입력 항목을 확인하세요.');
+  }
+  return args;
+}
+
+export async function respond(mcp, request, progress = () => {}, onPlan, onUpdate) {
+  if (retiredModel(request)) throw Error('현재 서비스에서 지원하지 않는 모델입니다.');
+  const chat = request.kind === 'alpha';
+  const tool = chat ? 'ask_ktl_alpha' : request.kind;
+  const args = chat ? planRequest(request) : await toolRequest(mcp, request);
+  if (!chat) progress('PC에서 자료를 읽고 계산합니다.');
+  else if (args.history) progress('35B가 이전 자료의 필요 여부와 실행계획을 함께 판단하고 있습니다.');
+  else progress('35B가 질문에 필요한 조회와 계산을 계획하고 있습니다.');
+
+  const result = await mcp.call(tool, args, onPlan, onUpdate);
+  if (result.sourceMode !== 'local' || (chat && result.model !== args.model)) {
+    throw Error('실행 모델 또는 자료 출처를 확인할 수 없습니다.');
+  }
+  return result;
 }

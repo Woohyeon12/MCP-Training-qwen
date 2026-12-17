@@ -21,7 +21,7 @@ function sources(blocks){
     for(const [i,r] of records(b).entries()){
       const title=clean(r.title),url=publicLink(b.rowLinks?.[i]||r.url);
       const id=r.cn||r.number||r.uid||url||title;
-      const ref=b.citations?Number(/^\[(\d+)\]/.exec(r.title)?.[1]):null;
+      const ref=b.citations?Number(/^\[(\d+)\]/.exec(r['근거']||r.title)?.[1]):null;
       const key=ref?'ref:'+ref:id;
       if(!title||seen.has(key))continue;
       seen.add(key);
@@ -347,5 +347,13 @@ export function analyze(question,a,model){
     out.texts=out.texts.filter(t=>t!==sector);
   }
   if(a.state!=='complete'&&!out.warning)out.warning='확인된 자료만 표시합니다. 일부 요청은 완료되지 않았습니다.';
+  if(a.responseMode==='report'&&out.texts.length){
+    out.title=a.heading;
+    out.question=a.originalQuestion||question;
+    out.answer=out.texts.shift().value;
+    const dates=out.sources.map(s=>s.date).filter(d=>/^\d{4}-\d\d-\d\d$/.test(d)).sort();
+    if(dates.length===out.sources.length&&dates.length)
+      out.scope='인용 자료 기준 · '+(dates[0]===dates.at(-1)?dates[0]:dates[0]+' ~ '+dates.at(-1));
+  }
   return prepareReport(out,a,tables);
 }

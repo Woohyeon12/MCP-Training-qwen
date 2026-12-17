@@ -1,6 +1,6 @@
 import {articleItems,previewTable,publicLink} from './presentation.mjs';
 import {exportTools} from './export.mjs';
-import {chatDialogue,dialogueState,dialogueForQuestion,isRecap,visibleRecap} from './dialogue.mjs';
+import {chatDialogue} from './dialogue.mjs';
 const storage='ktl.chats.local';
 const $=id=>document.getElementById(id);
 function el(tag,cls,value){const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=value;return n;}
@@ -357,6 +357,18 @@ function timingDetails(turn,chat){
   if(policyCalls>0)detail.append(el('p','','도구 선택·호출 추론 · '+policyCalls+'회'));
   else if(Number.isInteger(turn.answer?.timing?.alpha_calls))detail.append(el('p','','LoRA 알파 추론 · '+turn.answer.timing.alpha_calls+'회'));
   const details=turn.answer?.timing||{};
+  if(details.context){
+    const c=details.context, labels={none:'독립 질문',result:'저장된 자료',dialogue:'대화 기록',query:'기존 검색 조건',clarification:'추가 조건'};
+    const detailText=[labels[c.source],c.turn_offset?c.turn_offset+'회 전':c.source==='result'?'선택한 표':'',
+      c.table?'표 '+c.table:'',c.item_index?'항목 '+c.item_index:''].filter(Boolean);
+    detail.append(el('p','','35B 문맥 판단 · '+detailText.join(' · ')));
+  }
+  if(Number.isInteger(details.analysis_back)&&(!details.context||details.restored)){
+    const from=details.analysis_back?details.analysis_back+'회 전 조회':'직접 선택한 표';
+    detail.append(el('p','',from+(details.restored?' · 보관 만료로 원래 질문 재조회':' · 저장 근거 재사용')));
+  }
+  if(details.reused_analysis)detail.append(el('p','','직전 분석 문장과 인용 번호 유지 · 추가 생성 없음'));
+  if(details.evidence_groups)detail.append(el('p','','해석에 사용한 자료 · '+details.cited_groups+'/'+details.evidence_groups+'개 묶음 인용'));
   if(details.reference_rows)detail.append(el('p','','직전 결과에서 확인한 행 · '+details.reference_rows+'개'));
   if(details.recall_offset)detail.append(el('p','','이 대화에서 '+details.recall_offset+'회 전 메시지 확인'));
   if(details.history_used)detail.append(el('p','','이 대화의 최근 '+details.history_used+'개 문답 참고'));
@@ -573,26 +585,13 @@ async function ask(query,question){
   const sent=performance.now();
   const chat=current();
   const chosen=selectedTables.get(chat.id);
-  const source=chosen?{reportKey:chosen.reportKey,selected:true}:dialogueState(chat.turns,'base');
-  const memory=query.kind==='alpha'?chatDialogue(question,chat.turns,source):null;
-  const recap=query.kind==='alpha'&&!chosen&&isRecap(question)&&
-    (source.recapKey||source.reportKey||chat.turns.at(-1)?.answer?.state!=='answered');
-  const fallback=recap?visibleRecap(chat.turns):null;
+  const selection=chosen?{reportKey:chosen.reportKey,selected:true}:{};
+  const memory=query.kind==='alpha'?chatDialogue(question,chat.turns,selection):null;
   selectedTables.delete(chat.id);
-  const dialogues=query.kind==='compare_models'?Object.fromEntries(comparisonModels.map(([model])=>
-    [model,dialogueForQuestion(question,dialogueState(chat.turns,model))])):null;
-  const t={kind:query.kind,question,usedResult:memory?.reportKey,pending:true,progress:'KTL 연결 중',latency:{}};chat.turns.push(t);
+  const t={kind:query.kind,question,pending:true,progress:'KTL 연결 중',latency:{}};chat.turns.push(t);
   if(chat.turns.length===1)chat.title=question.slice(0,35);busy=true;render();scrollBottom();save();
   try{
-    if(recap&&!source.recapKey){
-      if(fallback){t.answer=fallback;return;}
-      if(!source.reportKey){
-        t.answer={model:'base',state:'needs_input',heading:'이전 답변 확인 필요',mode:'현재 대화',
-          note:'이 대화에 요약할 조회 결과가 없습니다. 먼저 자료를 조회해 주세요.',blocks:[]};
-        return;
-      }
-    }
-    const request=dialogues?{...query,dialogues}:memory&&Object.keys(memory).length?{...query,dialogue:memory}:query;
+    const request=memory&&Object.keys(memory).length?{...query,dialogue:memory}:query;
     const resp=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)});
     if(!resp.ok){const v=await resp.json();throw Error(v.error||'요청 실패');}
     const reader=resp.body.getReader(),decode=new TextDecoder();let buf='';
@@ -607,29 +606,15 @@ async function ask(query,question){
           t.latency.ackMs??=performance.now()-sent;
         }
         if(v.event==='update'&&v.value?.kind)updateStream(t,chat,v.value,sent);
-        if(v.event==='model'&&comparisonModels.some(([id])=>id===v.value?.model)){
-          t.modelRuns??={};
-          const id=v.value.model;t.modelRuns[id]={...t.modelRuns[id],...v.value};
-          if(current()===chat)render();
-          if(v.value.state==='done')save();
-        }
         if(v.event==='plan'&&v.value?.nodes?.length){
-          if(comparisonModels.some(([id])=>id===v.model)){
-            t.modelRuns??={};
-            t.modelRuns[v.model]={...t.modelRuns[v.model],plan:v.value,text:'조회 계획에 따라 MCP 도구를 실행하고 있습니다.'};
-            if(current()===chat)render();
-          }else{
-            t.plan=v.value;
-            updateStream(t,chat,{kind:'plan'},sent);
-          }
+          t.plan=v.value;
+          updateStream(t,chat,{kind:'plan'},sent);
         }
         if(v.event==='error')throw Error(v.text);
         if(v.event==='result')t.answer=v.value;
       }
     }
     if(!t.answer)throw Error('응답을 받기 전에 연결이 끊겼습니다.');
-    if(fallback&&t.answer.state==='needs_input'&&t.answer.expired)t.answer=fallback;
-    delete t.modelRuns;
   }catch(e){t.error=e.message;}finally{
     const follow=current()===chat&&followsLatest();
     t.pending=false;busy=false;t.latency.finalMs=performance.now()-sent;

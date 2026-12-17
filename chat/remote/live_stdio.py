@@ -1,8 +1,9 @@
 """SSH stdio multiplexer. Keep database replies out of MCP's input stream."""
+
 import json
 import os
 import socket
-from queue import Queue,Empty
+from queue import Queue, Empty
 import subprocess
 import sys
 import threading
@@ -15,8 +16,15 @@ def relay():
     parent, rpc = socket.socketpair()
     worker = subprocess.Popen(
         [sys.executable, "-B", "-u", str(Path(__file__).with_name("live_mcp.py"))],
-        env={**os.environ, "KTL_DATA_FD": str(rpc.fileno()), "CUDA_VISIBLE_DEVICES": "1"},
-        pass_fds=(rpc.fileno(),), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        env={
+            **os.environ,
+            "KTL_DATA_FD": str(rpc.fileno()),
+            "CUDA_VISIBLE_DEVICES": os.getenv("KTL_CHAT_EMBED_GPU", "1"),
+        },
+        pass_fds=(rpc.fileno(),),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
     rpc.close()
     lock = threading.Lock()
 
@@ -30,7 +38,7 @@ def relay():
         try:
             for line in sys.stdin.buffer:
                 if line.startswith(PREFIX):
-                    parent.sendall(line[len(PREFIX):])
+                    parent.sendall(line[len(PREFIX) :])
                 else:
                     worker.stdin.write(line)
                     worker.stdin.flush()
@@ -65,7 +73,7 @@ class Reader:
         finally:
             with self.lock:
                 for target in self.pending.values():
-                    target.put({"error":"PC 자료 연결이 종료되었습니다."})
+                    target.put({"error": "PC 자료 연결이 종료되었습니다."})
 
     def __call__(self, name, args):
         channel = Queue()
@@ -76,18 +84,18 @@ class Reader:
             self.pending[uid] = channel
         try:
             with self.lock:
-                self.socket.sendall(json.dumps(request).encode()+b"\n")
+                self.socket.sendall(json.dumps(request).encode() + b"\n")
             result = channel.get(timeout=500)
             if result.get("error"):
                 raise ValueError(result["error"])
-            if result.get("read_only") is not True or result.get("origin")!="pc_sqlite":
+            if result.get("read_only") is not True or result.get("origin") != "pc_sqlite":
                 raise ValueError("이 챗봇은 PC에 보관한 테스트 자료만 허용합니다.")
             return result
         except Empty as exc:
             raise ValueError("로컬 조회 응답 시간이 초과됐습니다.") from exc
         finally:
             with self.lock:
-                self.pending.pop(uid,None)
+                self.pending.pop(uid, None)
 
 
 if __name__ == "__main__":

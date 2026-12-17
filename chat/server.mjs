@@ -2,7 +2,7 @@ import {catalog} from './bridge/live.mjs';
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {KtlMcp} from './mcp.mjs';
-import {respond} from './bridge/workflows.mjs';
+import {respond, retiredModel} from './bridge/workflows.mjs';
 import {workbook} from './bridge/workbook.mjs';
 
 const port=Number(process.env.KTL_CHAT_PORT||8765);
@@ -10,7 +10,7 @@ const host='127.0.0.1', authority=host+':'+port, origin='http://'+authority;
 const mcp=new KtlMcp();
 const assets=new Map([['/', ['index.html','text/html']],['/app.js',['app.js','text/javascript']],['/dialogue.mjs',['dialogue.mjs','text/javascript']],['/style.css',['style.css','text/css']]]);
 for(const name of ['export.mjs','insights.mjs','presentation.mjs','charts.mjs','vendor/echarts.min.js'])assets.set('/'+name,[name,'text/javascript']);
-assets.set('/remote/dialogue_rules.json',['../remote/dialogue_rules.json','application/json']);
+
 const json=(res,status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(obj));};
 async function body(req,limit=48000) {
   const chunks=[];let len=0;
@@ -62,7 +62,7 @@ const server=http.createServer(async (req,res)=>{
     if(path==='/api/chat'&&req.method==='POST'){
       if(!/^application\/json\b/i.test(req.headers['content-type']||''))return json(res,415,{error:'JSON 본문이 필요합니다.'});
       const query=await body(req);
-      if(query?.kind==='compare_models'||query?.args?.model==='lora'||query?.model==='lora')
+      if(retiredModel(query))
         return json(res,409,{error:'기존 LoRA 비교가 종료됐습니다. 새로고침 후 기본 35B를 이용하세요.'});
       if(!query || Array.isArray(query) || typeof query!=='object')return json(res,400,{error:'질문 형식을 확인해 주세요.'});
       if(running>=6)return json(res,429,{error:'다른 조회가 끝난 뒤 다시 시도해 주세요.'});
@@ -72,7 +72,7 @@ const server=http.createServer(async (req,res)=>{
       const pulse=setInterval(()=>send({event:'heartbeat'}),15000);
       try{send({event:'progress',text:'KTL에 연결하고 있습니다.'});
         const value=await respond(mcp,query,t=>send({event:'progress',text:t}),
-          (plan,model)=>send({event:'plan',value:plan,model}),model=>send({event:'model',value:model}),
+          plan=>send({event:'plan',value:plan}),
           value=>send({event:'update',value}));
         send({event:'result',value});
       }catch(e){send({event:'error',text:e.message});}

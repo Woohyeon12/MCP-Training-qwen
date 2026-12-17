@@ -29,10 +29,13 @@ test('old modes, hidden tools and unexpected arguments cannot reach the reader',
   await assert.rejects(respond({...mcp,call:async()=>({live:true})},{kind:'demo'}));
 });
 
-test('both variants stay on the PC data path',async()=>{
-  const mcp={call:async(name,{model})=>({model,sourceMode:'local'})};
-  const result=await respond(mcp,{kind:'compare_models',question:'관련 논문'});
-  assert.deepEqual(result.models.map(r=>[r.model,r.answer.sourceMode]),[['base','local'],['lora','local']]);
+test('the active model uses only the PC data path and retired model requests never run',async()=>{
+  const calls=[];
+  const mcp={call:async(name,{model})=>{calls.push(model);return {model,sourceMode:'local'};}};
+  const result=await respond(mcp,{kind:'alpha',question:'관련 논문'});
+  assert.equal(result.sourceMode,'local');
+  await assert.rejects(respond(mcp,{kind:'compare_models',question:'관련 논문'}),/지원하지/);
+  assert.deepEqual(calls,['base']);
   for(const file of ['../mcp.mjs','../bridge/sources.mjs','../server.mjs']){
     const code=readFileSync(new URL(file,import.meta.url),'utf8');
     assert.doesNotMatch(code,/(?:cpu|scrap)-server|company_data\.py|news_data\.py/);

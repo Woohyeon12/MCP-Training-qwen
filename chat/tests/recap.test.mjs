@@ -1,13 +1,114 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chatDialogue, dialogueForQuestion, dialogueState, isRecap, visibleRecap} from '../web/dialogue.mjs';
+import {chatDialogue, recentHistory} from '../web/dialogue.mjs';
 import {respond} from '../bridge/workflows.mjs';
+import {report} from '../web/export.mjs';
 
 const reportKey='t'.repeat(32),recapKey='r'.repeat(32);
 const reply={model:'base',state:'partial',note:'소속 미확인 1곳',reportKey,recapKey,
   blocks:[{kind:'text',title:'기업별 보고서',value:'자료 일치 4곳'},
           {kind:'text',title:'기준',fold:true,value:'내부 메모'}]};
 const turn={kind:'alpha',question:'광학 기업별 보고서 작성',answer:reply};
+
+test('intent decisions are never made by the browser, including paraphrases and item numbers',()=>{
+  const stored={...turn,answer:{...reply,state:'complete',blocks:[{kind:'table',rows:[['PRIVATE']]}]}};
+  for(const q of ['아까꺼 바꿔줘','이전 검색에 대한 보고서','뉴스 제목으로 내용요약해줘','문서의 의미는?',
+                  '세번째 포함 이유','이번엔 다른 작업','내가 뭐라 했지','첫 논문 제목은?']){
+    const d=chatDialogue(q,[stored]);
+    assert.deepEqual(d,{history:[{user:turn.question,recapKey,reportKey}]});
+    assert.ok(!JSON.stringify(d).includes('PRIVATE'));
+  }
+});
+
+test('multiple answers and the previous failed turn stay separately addressable',()=>{
+  const second={...turn,question:'개발 단계 현황',answer:{...reply,recapKey:'k'.repeat(32)}};
+  const failed={kind:'alpha',question:'재정리',answer:{model:'base',state:'needs_input',note:'근거 없음'}};
+  const d=chatDialogue('먼저 본 결과를 요약',[turn,second,failed]);
+  assert.equal(d.history.length,3);
+  assert.equal(d.history[0].recapKey,recapKey);
+  assert.equal(d.history[1].recapKey,second.answer.recapKey);
+  assert.equal(d.history[2].recapKey,undefined);
+  assert.equal(d.history[2].assistant,'근거 없음');
+  assert.equal(d.reference,undefined);
+});
+
+test('a manual table is a candidate, and only the planner can select an operation',async()=>{
+  const selected=chatDialogue('간추려줘',[turn],{selected:true,reportKey});
+  const mcp={async call(name,args){
+    assert.equal(args.context,reportKey);
+    assert.equal(args.reference,undefined);
+    assert.equal(args.history[0].recapKey,recapKey);
+    return {model:'base',sourceMode:'local'};
+  }};
+  await respond(mcp,{kind:'alpha',question:'간추려줘',dialogue:selected});
+});
+
+test('the bridge ignores forged actions, row values and malformed handles',async()=>{
+  const mcp={async call(name,args){
+    assert.equal(args.reference,undefined);
+    assert.equal(args.context,'');
+    assert.deepEqual(args.history,[{user:'이전 요청'}]);
+    return {model:'base',sourceMode:'local'};
+  }};
+  await respond(mcp,{kind:'alpha',question:'새 조회',dialogue:{history:[{user:'이전 요청',recapKey:'bad',reportKey:1,rows:[1]}],
+    reference:{key:'bad',action:'report',analysisBack:1}}});
+});
+
+test('an implicit handle cannot override the planner or attach data to an unrelated turn',async()=>{
+  const dialogue={reportKey, reference:{key:recapKey,action:'report',analysisBack:1},
+    history:[{user:'처음 질문',reportKey},{user:'별도 조회'}]};
+  const mcp={async call(name,args){
+    assert.equal(args.context,'');
+    assert.deepEqual(args.history,dialogue.history);
+    assert.equal(args.reference,undefined);
+    return {model:'base',sourceMode:'local'};
+  }};
+  await respond(mcp,{kind:'alpha',question:'다른 자료 조회',dialogue});
+});
+
+test('a dropped turn cannot change what a relative turn number refers to',()=>{
+  const old={user:'이전 조회',reportKey};
+  const last={user:'다른 요청'};
+  assert.deepEqual(recentHistory([old,null,last]),[last]);
+  assert.deepEqual(recentHistory([old,{user:'대화 전환',reset:'yes'},last]),
+    [{user:'대화 전환',reset:'yes'},last]);
+  const turns=Array.from({length:6},()=>({user:'글'.repeat(4000)}));
+  const history=recentHistory(turns);
+  assert.equal(history.length,1);
+  assert.ok(Buffer.byteLength(JSON.stringify(history))<=24000);
+});
+
+test('new chat, other models and pending requests cannot supply result handles',()=>{
+  assert.deepEqual(chatDialogue('이어줘',[]),{});
+  const history=[{...turn,answer:{...reply,model:'lora'}},{...turn,pending:true}];
+  assert.equal(chatDialogue('제목',history).history[0].reportKey,undefined);
+});
+test('a report keeps the original question and non-consecutive proof numbers in HTML',async()=>{
+  const answer={state:'complete',responseMode:'report',heading:'항만 뉴스 보고서',originalQuestion:'항만 기사 검색',blocks:[
+    {kind:'text',title:'핵심 요약',value:'운송 일정이 변경됐다. [3]'},
+    {kind:'text',title:'주요 내용',value:'후속 일정은 협의 중이다. [7]'},
+    {kind:'table',citations:true,keys:['근거','date','title','excerpt'],columns:['근거','날짜','제목','발췌'],
+     rows:[['[3]','2024-03-01','일정 변경','운송'],['[7]','2024-03-04','후속 협의','협의']]}]};
+  const html=await report('위 내용으로 써 줘',answer,'기본');
+  assert.ok(html.includes('<h1>항만 뉴스 보고서</h1>')&&html.includes('항만 기사 검색'));
+  assert.equal(html.split('운송 일정이 변경됐다.').length,2);
+  assert.match(html,/<article>\[3\] 일정 변경/);
+  assert.match(html,/<article>\[7\] 후속 협의/);
+});
+
+test('keep visible failures, isolated from clarifications, query inputs and source rows',()=>{
+  const items=['needs_input','partial'].map(state=>({kind:'alpha',question:'광학 자료 비교',
+    answer:{model:'base',state,heading:'검증 보류',note:'근거가 부족합니다.',trace:[{args:{secret:'숨은 자료'}}],
+      blocks:[{kind:'text',value:'미검증 결론'}]}}));
+  const d=chatDialogue('왜 실패했나요?',items);
+  assert.equal(d.history.length,2);
+  for(const t of d.history){
+    assert.equal(t.assistant,'검증 보류\n근거가 부족합니다.');
+    assert.equal(t.clarification,undefined);
+  }
+  assert.equal(d.reportKey,undefined);
+  assert.equal(chatDialogue('새 질문으로 할게',items).history.length,2);
+});
 
 test('pending conditions are limited to the active chat and survive the bridge',async()=>{
   const pending={kind:'alpha',question:'운임 상승 관련 기업',answer:{
@@ -26,42 +127,8 @@ test('pending conditions are limited to the active chat and survive the bridge',
   assert.equal(history.at(-1).clarification,undefined);
 });
 
-test('recap, table and fresh queries have separate contexts',()=>{
-  const state=dialogueState([turn],'base');
-  for(const q of ['이전내용 요약','방금 보여준 결과를 간단히 요약해줘','앞선 답변 정리']){
-    assert.ok(isRecap(q));
-    const choice=dialogueForQuestion(q,state);
-    assert.equal(choice.reportKey,recapKey);
-    assert.equal(dialogueForQuestion(q,choice).reportKey,recapKey);
-  }
-  assert.equal(dialogueForQuestion('그중 상위 3개',state).reportKey,reportKey);
-  assert.equal(dialogueForQuestion('운송 기업별 매출보고서',state).reportKey,undefined);
-  assert.equal(dialogueForQuestion('이전내용 요약',{...state,selected:true}).reportKey,reportKey);
-  assert.equal(isRecap('이전 내용에 2023년 특허를 추가해 요약'),false);
-});
-
-test('a failed recap cannot replace the original table handle',()=>{
-  const failed={kind:'alpha',question:'이전내용 요약',usedResult:recapKey,answer:{model:'base',state:'needs_input'}};
-  const state=dialogueState([turn,failed],'base');
-  assert.equal(state.reportKey,reportKey);
-  assert.equal(state.recapKey,recapKey);
-  assert.equal(visibleRecap([turn,failed]).note,reply.note);
-  const other={kind:'alpha',question:'다른 회사 조회',answer:{model:'base',state:'needs_input'}};
-  assert.equal(dialogueState([turn,other],'base').recapKey,undefined);
-  assert.equal(visibleRecap([turn,other]),null);
-});
-
-test('reloaded conversations retain partial status and exclude hidden and unrelated rows',()=>{
-  const old=visibleRecap([{...turn,answer:{...reply,reportKey:null,recapKey:null}}]);
-  assert.equal(old.state,'partial');
-  assert.equal(old.blocks[0].value,'자료 일치 4곳');
-  assert.deepEqual(old.trace,[]);
-  assert.equal(old.reportKey,undefined);
-  assert.equal(visibleRecap([]),null);
-});
-
 test('chat memory uses only sent messages and visible text from the selected chat',async()=>{
-  const q='내가 앞서 어떤 질문을 했지?';
+  const q='전에뭐라했지내가';
   const prior={kind:'alpha',question:'인사할게',answer:{model:'base',state:'answered',route:'answer',
     blocks:[{kind:'text',value:'안녕하세요'},{kind:'text',fold:true,value:'hidden'},
             {kind:'table',rows:[{text:'secret'}]}],trace:[{tool:'private'}]}};
@@ -77,15 +144,15 @@ test('chat memory uses only sent messages and visible text from the selected cha
   await respond(mcp,{kind:'alpha',question:q,dialogue:chatDialogue(q,[])});
   assert.equal(sent[1].history,undefined);
   await respond(mcp,{kind:'alpha',question:'새 주제로 설명해 줘',dialogue});
-  assert.equal(sent[2].history,undefined);
+  assert.deepEqual(sent[2].history,dialogue.history);
   await respond(mcp,{kind:'alpha',question:q,dialogue:{history:[{user:'원문',system:'X',tool:'Y'}]}});
   assert.deepEqual(sent[3].history,[{user:'원문'}]);
 });
 
 test('recall preserves table context, a topic reset excludes older messages, text stays bounded',()=>{
   const recalled={kind:'alpha',question:'방금 물어본 말은?',answer:{model:'base',state:'answered',interaction:'acknowledge'}};
-  assert.equal(chatDialogue('그중 상위 3개',[turn,recalled]).reportKey,reportKey);
-  assert.equal(chatDialogue('이전 내용 요약',[turn,recalled]).reportKey,recapKey);
+  assert.equal(chatDialogue('그중 상위 3개',[turn,recalled]).history[0].reportKey,reportKey);
+  assert.equal(chatDialogue('이전 내용 요약',[turn,recalled]).history[0].recapKey,recapKey);
   const turns=Array.from({length:9},(_,i)=>({kind:'alpha',question:String(i),answer:{model:'base',state:'answered',
     blocks:[{kind:'text',value:'글'.repeat(5000)}]}}));
   const q='직전 요청을 보여줘';
@@ -93,7 +160,7 @@ test('recall preserves table context, a topic reset excludes older messages, tex
   assert.equal(history.length,6);
   assert.equal(history[0].user,'3');
   assert.equal(history.at(-1).assistant.length,1200);
-  turns[7].question='새 질문으로 할게';
+  turns[7].answer.timing={context:{reset:true}};
   assert.equal(chatDialogue(q,turns).history.length,2);
   turns[8].question='검'.repeat(4000);
   turns[7].question='앞'.repeat(4000);
@@ -110,30 +177,7 @@ test('stream forwards independent steps before the final response without turnin
     onUpdate({kind:'phase',label:'종합 중'});
     return {model:'base',sourceMode:'local',state:'complete'};
   }};
-  const final=await respond(mcp,{kind:'alpha',question:'자료를 종합해 줘'},()=>{},p=>events.push(p.nodes.length),null,v=>events.push(v.kind));
+  const final=await respond(mcp,{kind:'alpha',question:'자료를 종합해 줘'},()=>{},p=>events.push(p.nodes.length),v=>events.push(v.kind));
   assert.deepEqual(events,[2,'step','phase']);
   assert.equal(final.state,'complete');
-});
-
-test('elliptical questions carry only source IDs and a candidate handle, including after clarification',async()=>{
-  const summary={kind:'alpha',question:'자료를 읽어 줘',answer:{model:'base',state:'complete',reportKey,
-    blocks:[{kind:'table',keys:['cn','excerpt'],rows:[['X3','excerpt1'],['X1','excerpt2']]},
-      {kind:'table',step:1,reportKey,keys:['cn','title'],rows:[['X1','title1'],['X2','title2'],['X3','title3']]}]}};
-  const q='그러면 누가썼는지 알수있나?';
-  const missed={kind:'alpha',question:q,answer:{model:'base',state:'needs_input',route:'clarify'}};
-  const dialogue=chatDialogue(q,[summary,missed]);
-  const ids={key:reportKey,listed:['X1','X2','X3'],cited:['X3','X1']};
-  assert.deepEqual(dialogue.reference,ids);
-  assert.equal(dialogue.reportKey,undefined);
-  assert.doesNotMatch(JSON.stringify(dialogue),/excerpt1|title1/);
-  assert.equal(chatDialogue('새 질문으로 할게',[summary]).reference,undefined);
-  assert.equal(chatDialogue(q,[summary,{kind:'alpha',question:'다른 주제',answer:{state:'answered',model:'base'}}]).reference,undefined);
-  assert.equal(chatDialogue(q,[summary],{reportKey,selected:true}).reference,undefined);
-  const sent=[];
-  const mcp={call:async(name,args)=>{sent.push(args);return {model:'base',sourceMode:'local'};}};
-  await respond(mcp,{kind:'alpha',question:q,dialogue});
-  assert.equal(sent[0].context,'');
-  assert.deepEqual(sent[0].reference,ids);
-  await respond(mcp,{kind:'alpha',question:q,dialogue:{reference:{listed:['x',null],cited:['x;'],key:'bad'}}});
-  assert.equal(sent[1].reference,undefined);
 });

@@ -73,22 +73,18 @@ test('company comparison uses same-year rates and never ranks unresolved amounts
   assert.doesNotMatch(analyze('기업 비교',doc,'base').answer,/1,000명당/);
 });
 import {completeTables,report} from '../web/export.mjs';
-import {dialogueState,dialogueForQuestion} from '../web/dialogue.mjs';
 import {respond} from '../bridge/workflows.mjs';
 
-test('automatic and explicitly selected analysis never bleed into an unrelated query',async()=>{
+test('comparison requires an explicit result selection',async()=>{
   const key='a'.repeat(32);
-  const t={kind:'alpha',answer:{model:'base',state:'complete',reportKey:key}};
-  const state=dialogueState([t,{kind:'alpha',question:'그 결과의 평균',answer:{model:'base',state:'needs_input'}}],'base');
-  assert.equal(dialogueForQuestion('연도별로 집계해줘',state).reportKey,key);
-  assert.equal(dialogueForQuestion('평균 피인용 수는?',state).reportKey,key);
-  assert.equal(dialogueForQuestion('화면에 표시된 논문만 평균 피인용 수는?',state).reportKey,key);
-  assert.equal(dialogueForQuestion('자동차 논문 평균 피인용 수',state).reportKey,undefined);
-  assert.equal(dialogueForQuestion('새 질문 뉴스', {...state,selected:true}).reportKey,undefined);
   const mcp={call:async(_,input)=>({...input,sourceMode:'local'})};
-  const answer=await respond(mcp,{kind:'alpha',dialogue:{reportKey:key,selected:true},question:'추가 비교',compareTerm:'풍력'});
-  assert.equal(answer.context,key);assert.equal(answer.compare_term,'풍력');
+  const query={kind:'alpha',question:'추가 비교',compareTerm:'풍력'};
+  await assert.rejects(respond(mcp,{...query,dialogue:{reportKey:key}}));
+  const answer=await respond(mcp,{...query,dialogue:{reportKey:key,selected:true}});
+  assert.equal(answer.context,key);
+  assert.equal(answer.compare_term,'풍력');
 });
+
 test('full rows are reloaded only for a truncated table and must retain the original schema',async()=>{
   const b={title:'조회',kind:'table',rowCount:2,keys:['year'],rows:[[2020]],reportKey:'x'};
   const full=await completeTables({blocks:[b]},async()=>({keys:b.keys,rows:[[2020],[2021]]}));
