@@ -1,5 +1,9 @@
 # MCP Training · Qwen
 
+**[전체 파이프라인과 개발 기록](docs/README.md)** · [학습](docs/training.md) · [MCP 실행](docs/runtime.md) · [성능 평가](docs/evaluation.md) · [실험 이력](docs/history.md) · [실패 사례](docs/failures.md) · [집계 CSV](docs/metrics/README.md)
+
+개발 기록은 이 저장소에서 실행할 수 있는 코드와 후속 실험 환경을 구분한다. 아래 실행 안내는 공개 코드 기준이다.
+
 브라우저용 [MCP TEST](chat/README.md)는 PC의 읽기 전용 SQLite와 SSH로 연결한 추론 서버를 사용한다. 멀티턴 문맥 선택, 복수 조건 검색, 기업별 문서 비교와 인용 검증은 [채팅 실행 경로](chat/README.md#질문-처리)에 있다. 아래 내용은 데이터 생성·학습·평가와 표준 입출력 서버에 적용된다.
 
 질문에 답하려면 자료가 필요한지 먼저 판단한다. 자료가 필요하면 읽기 전용 도구를 호출하고, 결과를 확인한 뒤 다음 행동을 선택한다. 데이터 생성, QLoRA SFT, GRPO, 평가, MCP 서버가 같은 [도구 정의](core/schema.py)와 [실행 상태 검사](core/trajectory.py)를 사용한다.
