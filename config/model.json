@@ -1,0 +1,30 @@
+{
+  "model": "Qwen3.5-35B-A3B",
+  "serve": {
+    "port": 8000,
+    "planner": "planner",
+    "writer": "writer",
+    "mode": "trajectory"
+  },
+  "chat": {
+    "port": 8765,
+    "models": {
+      "base": {"label": "기본 35B", "socket": "alpha.sock"},
+      "grpo": {"label": "GRPO", "socket": "grpo.sock", "enabled": false}
+    },
+    "ssh": {
+      "host": "ktl",
+      "remote_dir": "/opt/mcp/chat/remote",
+      "python": "/opt/mcp/.venv/bin/python"
+    },
+    "timeout_seconds": 1200,
+    "max_requests": 6,
+    "generation": {
+      "queue_seconds": 120,
+      "timeout_seconds": 420,
+      "context_tokens": 31000,
+      "attempts": 12,
+      "retry_seconds": 1.5
+    }
+  }
+}

@@ -6,13 +6,14 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from core.operations import BUSINESS
+from core.planner import GUIDE
 from core.replay import execute_one
-from core.schema import GUIDE, LIVE_FIELDS
+from core.schema import FIELDS, validate
 from core.trajectory import compact, teacher
 from generation.dataset import PARTS, cases, check_mix, freeze, key, seal
 from generation.teacher import generate
 from serving.verify import validate_plan
-from settings import HOME, fingerprint
+from settings import EXECUTION, HOME, fingerprint
 
 
 def lines(path):
@@ -37,9 +38,7 @@ def patterns(journal):
 
 def instructions():
     guide = (HOME / "prompts/author.txt").read_text("utf8").strip()
-    return (
-        GUIDE + "\n허용 도구 " + compact(LIVE_FIELDS) + "\n기업 지표 " + compact(BUSINESS) + "\n" + guide
-    )
+    return GUIDE + "\n허용 도구 " + compact(FIELDS) + "\n기업 지표 " + compact(BUSINESS) + "\n" + guide
 
 
 def create(spec, uid, previous, stats, cfg, seen):
@@ -62,16 +61,15 @@ def create(spec, uid, previous, stats, cfg, seen):
                 "instructions": instructions(),
                 "model": opts["model"],
                 "brief": compact(info),
-                "budget": opts["max_tokens"],
                 "seed": int(fingerprint([cfg["seed"], uid, attempt])[:8], 16),
             }
-            event = generate(job, opts["port"])
+            event = generate(job, opts)
             draft = event.pop("draft", {})
         try:
             q = draft["q"].strip()
-            if not q or len(q) > 4000 or key(q) in seen:
+            if not q or len(q) > EXECUTION["max_question_chars"] or key(q) in seen:
                 raise ValueError("Duplicate or empty question")
-            steps = draft["steps"]
+            steps = validate({"steps": draft["steps"]})
             if bool(previous) != any(s["op"] == "previous" for s in steps):
                 raise ValueError("Unbound previous result")
             validate_plan(q, steps, previous)
@@ -94,7 +92,7 @@ def prior_result(setup):
         raise ValueError("Follow-up context must come from a query table")
     context = freeze("context", setup)
     tables, keys = {}, {}
-    for n, step in enumerate(setup, 1):
+    for n, step in enumerate(context["nodes"], 1):
         keys[n], tables[n] = execute_one(step, tables, keys, lambda sig, *_: context["evidence"][sig])
     return {"rows": tables[len(tables)], "sources": []}
 

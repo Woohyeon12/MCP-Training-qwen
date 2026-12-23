@@ -3,6 +3,8 @@
 import json
 import urllib.request
 
+from settings import EXECUTION
+
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -18,7 +20,7 @@ def post(port, endpoint, payload):
         headers={"Content-Type": "application/json"},
     )
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-    with client.open(request, timeout=420) as result:
+    with client.open(request, timeout=EXECUTION["model_timeout_seconds"]) as result:
         return json.load(result)
 
 

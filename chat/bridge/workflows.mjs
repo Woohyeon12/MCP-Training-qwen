@@ -1,18 +1,20 @@
 import {catalog} from './live.mjs';
-import {recentHistory, selectedTable} from '../web/dialogue.mjs';
+import {enabledModel} from './config.mjs';
+import {maxQuestionChars, recentHistory, selectedTable} from '../../web/dialogue.mjs';
 
 export function retiredModel(request) {
-  return request?.kind === 'compare_models' || request?.model === 'lora' || request?.args?.model === 'lora';
+  return request?.kind === 'compare_models' ||
+    [request?.model, request?.args?.model].some(id => id !== undefined && !enabledModel(id));
 }
 
 // A saved result is a candidate in history. Only a manual selection pins a table.
-function planRequest({question, dialogue, compareTerm}) {
-  if (typeof question !== 'string' || !question.trim() || question.trim().length > 4000) {
-    throw Error('질문은 1~4,000자로 입력해 주세요.');
+function planRequest({question, dialogue, compareTerm, model = 'base'}) {
+  if (typeof question !== 'string' || !question.trim() || question.trim().length > maxQuestionChars) {
+    throw Error('질문은 1~'+maxQuestionChars.toLocaleString('ko-KR')+'자로 입력해 주세요.');
   }
   const context = selectedTable(dialogue);
   const history = recentHistory(dialogue?.history);
-  const args = {question: question.trim(), model: 'base', context};
+  const args = {question: question.trim(), model, context};
   if (history.length) args.history = history;
   if (compareTerm !== undefined) {
     if (!context || typeof compareTerm !== 'string' || !compareTerm.trim() || compareTerm.length > 100) {

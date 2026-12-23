@@ -13,7 +13,7 @@ def digest(value):
     return sha256(value.encode("utf-8")).hexdigest()
 
 
-def generate(job, port):
+def generate(job, options):
     # Feed only type-level slots, error classes and tool contracts. No evaluated prompts or source records.
     prompt = (
         "<|start|>system<|message|>You are ChatGPT, a large language model trained by OpenAI.\n"
@@ -30,21 +30,24 @@ def generate(job, port):
     payload = {
         "model": job["model"],
         "prompt": prompt,
-        "max_tokens": job.get("budget", 400),
-        "temperature": job.get("temperature", 0.82),
-        "top_p": 0.95,
+        "max_tokens": options["max_tokens"],
+        "temperature": options["temperature"],
+        "top_p": options["top_p"],
         "seed": job["seed"],
         "add_special_tokens": False,
         "stop": ["<|return|>", "<|end|>", "\n\n"],
     }
-    for attempt in range(4):
+    attempts = options["request_attempts"]
+    if type(attempts) is not int or attempts < 1:
+        raise ValueError("Invalid generation.request_attempts")
+    for attempt in range(attempts):
         try:
-            result = post(port, "completions", payload)
+            result = post(options["port"], "completions", payload)
             break
         except OSError:
-            if attempt == 3:
+            if attempt + 1 == attempts:
                 raise
-            time.sleep(3 * (attempt + 1))
+            time.sleep(options["backoff_seconds"] * (attempt + 1))
     choice = result["choices"][0]
     text = PREFIX + choice["text"].strip()
     event = {

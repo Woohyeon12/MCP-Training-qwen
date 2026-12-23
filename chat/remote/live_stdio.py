@@ -3,23 +3,30 @@
 import json
 import os
 import socket
-from queue import Queue, Empty
 import subprocess
 import sys
 import threading
 from pathlib import Path
+from queue import Empty, Queue
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from settings import EXECUTION
 
 PREFIX = b"!ktl-read "
 
 
 def relay():
     parent, rpc = socket.socketpair()
+    gpu = os.getenv("KTL_CHAT_EMBED_GPU", "")
     worker = subprocess.Popen(
         [sys.executable, "-B", "-u", str(Path(__file__).with_name("live_mcp.py"))],
         env={
             **os.environ,
+            "PYTHONPATH": os.pathsep.join(filter(None, (str(ROOT), os.getenv("PYTHONPATH")))),
             "KTL_DATA_FD": str(rpc.fileno()),
-            "CUDA_VISIBLE_DEVICES": os.getenv("KTL_CHAT_EMBED_GPU", "1"),
+            "CUDA_VISIBLE_DEVICES": gpu,
+            **({"MCP_EMBED_DEVICE": "auto"} if gpu and "MCP_EMBED_DEVICE" not in os.environ else {}),
         },
         pass_fds=(rpc.fileno(),),
         stdin=subprocess.PIPE,
@@ -85,7 +92,7 @@ class Reader:
         try:
             with self.lock:
                 self.socket.sendall(json.dumps(request).encode() + b"\n")
-            result = channel.get(timeout=500)
+            result = channel.get(timeout=EXECUTION["read_timeout_seconds"])
             if result.get("error"):
                 raise ValueError(result["error"])
             if result.get("read_only") is not True or result.get("origin") != "pc_sqlite":

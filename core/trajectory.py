@@ -3,14 +3,16 @@
 import json
 from functools import lru_cache
 
+from core.executor import parents as parent_ids
+from core.executor import remap
 from core.operations import BUSINESS, LABELS
-from core.replay import align_projections, execute_one, parent_ids
-from core.schema import GOALS, LIVE_FIELDS, _pairs, validate
-from settings import HOME, fingerprint
+from core.replay import align_projections, execute_one
+from core.schema import FIELDS, GOALS, _pairs, validate
+from core.validator import Fault, check_plan, citation, require, rid, valid_pointer, validate_subset
+from settings import EXECUTION, HOME, fingerprint
 
 PROMPT = HOME / "prompts/trajectory.txt"
 TITLES = {**GOALS, "answer": "일반 답변", "clarify": "조회 조건 확인"}
-MAX_STEPS = 12
 
 
 def compact(obj):
@@ -20,7 +22,7 @@ def compact(obj):
 @lru_cache(maxsize=1)
 def instruction():
     # Describe every current action, independently of the reference for this question.
-    tools = {name: [TITLES[name], fields.split()] for name, fields in LIVE_FIELDS.items()}
+    tools = {name: [TITLES[name], fields.split()] for name, fields in FIELDS.items()}
     return (
         PROMPT.read_text(encoding="utf8").strip()
         + "\n동작별 설명·허용 인수 "
@@ -59,7 +61,11 @@ def goal(step):
         sign = {"eq": "=", "gt": ">", "ge": "≥", "lt": "<", "le": "≤", "contains": "포함"}
         pieces += [sign[step["cmp"]], str(step["value"])]
     if op == "rank":
-        pieces += [("하위" if step.get("order") == "asc" else "상위") + str(step.get("k", 5)) + "개"]
+        pieces += [
+            ("하위" if step.get("order") == "asc" else "상위")
+            + str(step.get("k", EXECUTION["default_k"]))
+            + "개"
+        ]
     if "limit" in step:
         pieces.append("최대 " + str(step["limit"]) + "건")
     if "target" in step:
@@ -75,10 +81,6 @@ def goal(step):
             }[step["target"]]
         )
     return " ".join([*pieces, TITLES[op]])
-
-
-def rid(i):
-    return f"r{i}"
 
 
 def plan_for(steps):
@@ -100,10 +102,11 @@ def observation(step, rows):
         return {"route": step["op"]}
 
     def field(v):
-        return v[:240] + "…" if isinstance(v, str) and len(v) > 240 else v
+        limit = EXECUTION["preview_field_chars"]
+        return v[:limit] + "…" if isinstance(v, str) and len(v) > limit else v
 
-    preview = [{k: field(v) for k, v in r.items()} for r in rows[:12]]
-    while len(preview) > 1 and len(compact(preview)) > 1800:
+    preview = [{k: field(v) for k, v in r.items()} for r in rows[: EXECUTION["preview_rows"]]]
+    while len(preview) > 1 and len(compact(preview)) > EXECUTION["preview_chars"]:
         preview.pop()
     return {
         "row_count": len(rows),
@@ -111,84 +114,6 @@ def observation(step, rows):
         "preview": len(rows) > len(preview)
         or any(field(v) != v for r in rows[: len(preview)] for v in r.values()),
     }
-
-
-def citation(output):
-    if "route" in output:
-        return "/route"
-    if "source_rows" in output:
-        return "/source_rows"
-    if not output["rows"]:
-        return "/row_count"
-    if output["row_count"] == 1:
-        for k in ("code", "cn", "number", "uid", "year", "period", "gap", "count", "sum", "title"):
-            if output["rows"][0].get(k) is not None:
-                return "/rows/0/" + k
-    return "/rows"
-
-
-def valid_pointer(output, pointer):
-    if not isinstance(pointer, str) or not pointer.startswith("/") or len(pointer) > 160:
-        return False
-    if "rows" not in output or not output["rows"]:
-        return pointer == citation(output)
-    if pointer == "/rows":
-        return True
-    keys = pointer.split("/")
-    if len(keys) != 4 or keys[1] != "rows" or not keys[2].isascii() or not keys[2].isdigit():
-        return False
-    i = int(keys[2])
-    return str(i) == keys[2] and i < len(output["rows"]) and output["rows"][i].get(keys[3]) is not None
-
-
-class Fault(ValueError):
-    def __init__(self, kind, detail):
-        self.kind = kind
-        super().__init__(detail)
-
-
-def require(ok, kind, detail):
-    if not ok:
-        raise Fault(kind, detail)
-
-
-def check_plan(items):
-    require(type(items) is list and 1 <= len(items) <= MAX_STEPS, "invalid", "plan")
-    tools = set()
-    for i, item in enumerate(items, 1):
-        require(
-            type(item) is dict
-            and set(item) == {"id", "tool", "goal", "after"}
-            and item["id"] == rid(i)
-            and item["tool"] in LIVE_FIELDS
-            and isinstance(item["goal"], str)
-            and item["goal"].strip(),
-            "invalid",
-            "task",
-        )
-        require(item["tool"] not in {"answer", "clarify"} or len(items) == 1, "invalid", "mixed routes")
-        after = item["after"]
-        require(
-            type(after) is list and len(after) == len(set(after)) and set(after) <= tools,
-            "dependency",
-            "forward or repeated dependency",
-        )
-        tools.add(item["id"])
-
-
-def validate_subset(nodes):
-    """Reindex only the validation view. Parallel branches keep their original plan indices."""
-    index = {n: i for i, n in enumerate(sorted(nodes), 1)}
-    steps = []
-    for n in sorted(nodes):
-        step = dict(nodes[n])
-        for key in ("from", "right"):
-            if key in step:
-                v = step[key]
-                step[key] = [index[x] for x in v] if isinstance(v, list) else index[v]
-        steps.append(step)
-    validate({"steps": steps})
-    return steps
 
 
 class Session:
@@ -301,15 +226,20 @@ class Session:
             )
             batch[n] = node
         try:
-            validate_subset({**self.steps, **batch})
+            nodes = {**self.steps, **batch}
+            checked = validate_subset(nodes)
+            original = dict(enumerate(sorted(nodes), 1))
+            for pos, item in enumerate(checked, 1):
+                if original[pos] in batch:
+                    batch[original[pos]] = remap(item, original)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
             raise Fault("arguments", "operation schema") from exc
         outputs = {}
         for j, (n, node) in enumerate(batch.items()):
 
-            def lookup(key, op, parents, n=n, node=node):
+            def lookup(key, bound, parents, n=n):
                 if self.lookup is not None:
-                    return self.lookup(n, node, parents)
+                    return self.lookup(n, bound, parents)
                 require(key in self.case["evidence"], "arguments", "unknown frozen request")
                 return self.case["evidence"][key]
 

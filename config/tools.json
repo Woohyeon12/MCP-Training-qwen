@@ -1,0 +1,22 @@
+{
+  "tools": {
+    "max_reads": 20,
+    "desktop_data_dir": "~/AppData/Local/KTL/MCP-Test",
+    "database": "test.sqlite",
+    "companies": "companies.sqlite",
+    "finance_checks": "finance_checks.json",
+    "default_limit": 10,
+    "embeddings": {
+      "model": "models/bge-m3",
+      "device": "cpu",
+      "minimum_gpu_memory_gib": 6,
+      "cpu_threads": 8,
+      "gpu_threads": 4,
+      "batch_size": 48,
+      "max_tokens": 192,
+      "cache_size": 6500,
+      "lexical_candidates": 40,
+      "sample_candidates": 60
+    }
+  }
+}

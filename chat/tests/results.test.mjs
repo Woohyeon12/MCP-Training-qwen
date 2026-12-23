@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {analyze} from '../web/insights.mjs';
+import {analyze} from '../../web/insights.mjs';
 
 const metricsTable=(step,keys,rows)=>({kind:'table',title:'기간별 자료',step,keys,columns:keys,rows,rowCount:rows.length});
 
@@ -72,7 +72,7 @@ test('company comparison uses same-year rates and never ranks unresolved amounts
   table.rows[1][3]=null;
   assert.doesNotMatch(analyze('기업 비교',doc,'base').answer,/1,000명당/);
 });
-import {completeTables,report} from '../web/export.mjs';
+import {completeTables,report} from '../../web/export.mjs';
 import {respond} from '../bridge/workflows.mjs';
 
 test('comparison requires an explicit result selection',async()=>{

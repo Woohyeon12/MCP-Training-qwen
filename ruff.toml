@@ -1,0 +1,10 @@
+target-version = "py312"
+line-length = 105
+
+[lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[lint.per-file-ignores]
+"chat/tests/*" = ["E402"]
+"chat/remote/live_stdio.py" = ["E402"]
+"chat/sources/local_data.py" = ["E402"]

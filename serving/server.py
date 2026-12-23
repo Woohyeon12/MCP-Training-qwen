@@ -2,15 +2,17 @@
 
 import asyncio
 import time
-from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
 
-from core.schema import LIVE_FIELDS, decode
+from core.planner import bind_summary
+from core.schema import FIELDS, decode, validate
 from serving import synthesis
 from serving.cache import REPORTS
+from serving.contracts import validate as validate_arguments
 from serving.engine import run, structure, table
 from serving.evidence import Evidence
+from serving.indicators import value_selector
 from serving.memory import remember, write_recap
 from serving.model import complete
 from serving.routing import route
@@ -18,16 +20,33 @@ from serving.scope import Intent
 from serving.tools import register
 from serving.verify import verify_answer
 from serving.writer import Writer
-from settings import CONFIG, read
+from settings import CONFIG, EXECUTION, read
 
-mcp = FastMCP("MCP Analytics")
+
+class ReadServer(FastMCP):
+    async def list_tools(self):
+        tools = await super().list_tools()
+        return [
+            tool.model_copy(update={"inputSchema": {**tool.inputSchema, "additionalProperties": False}})
+            for tool in tools
+        ]
+
+    async def call_tool(self, name, arguments):
+        tool = next((t for t in await self.list_tools() if t.name == name), None)
+        if tool is None:
+            raise ValueError("등록되지 않은 MCP 도구입니다.")
+        validate_arguments(name, arguments, tool.inputSchema)
+        return await super().call_tool(name, arguments)
+
+
+mcp = ReadServer("MCP Analytics")
 OPTIONS = read(CONFIG)["serve"]
 
 
 @mcp.tool()
 async def capabilities() -> dict:
     """지원하는 모델 경로와 실행 계획의 도구·인수 목록. 자료를 읽지 않습니다."""
-    return {"mode": OPTIONS["mode"], "operations": LIVE_FIELDS}
+    return {"mode": OPTIONS["mode"], "operations": FIELDS}
 
 
 @mcp.tool()
@@ -60,6 +79,7 @@ def _respond(question, context, steps, compare_term, opts, reader, infer):
     cached = REPORTS.get(scope, context)
     previous = cached["output"] if cached else None
     metrics = {"router_calls": 0, "rag_calls": 0}
+    select_values = value_selector(question, generate, metrics)
     result = {"model": opts["planner"], "trace": [], "blocks": []}
     try:
         intent = Intent(question)
@@ -68,16 +88,17 @@ def _respond(question, context, steps, compare_term, opts, reader, infer):
             raise ValueError("선택한 결과가 만료됐습니다. 원래 조회를 다시 실행해 주세요.")
         planned_by_model = steps is None
         if planned_by_model:
-            if not 1 <= len(question.strip()) <= 4000:
+            if not 1 <= len(question.strip()) <= EXECUTION["max_question_chars"]:
                 raise ValueError("질문 길이를 확인하세요.")
             steps, outlook = route(
-                question, previous, compare_term, opts["mode"], reader, decide, metrics
+                question, previous, compare_term, opts["mode"], reader, decide, metrics, select_values
             )
         else:
             metrics["plan_source"] = "explicit"
             outlook = False
             if cached and cached["tool"] == "recap":
                 raise ValueError("표를 분석하려면 조회 결과를 선택하세요.")
+        steps = bind_summary(validate({"steps": steps}))
         result["route"] = steps[0]["op"] if steps[0]["op"] in ("answer", "clarify") else "plan"
         result["plan"] = steps
         target = steps[-1].get("target")
@@ -139,7 +160,7 @@ def _respond(question, context, steps, compare_term, opts, reader, infer):
                     },
                     {"role": "user", "content": question},
                 ],
-                550,
+                EXECUTION["answer_tokens"],
             )
             metrics["direct_answer_ms"] = round((time.monotonic() - before) * 1000)
             result.update(
@@ -164,12 +185,13 @@ def _respond(question, context, steps, compare_term, opts, reader, infer):
                 previous,
                 writer.summarize,
                 None,
-                writer.select_values,
+                select_values,
                 verify_scope=True,
                 frames=frames,
                 advice=advise,
                 synthesis=writer.synthesize if request else None,
                 search_options=options,
+                question=question,
             )
             if planned_by_model:
                 verify_answer(question, steps, answer, output)
@@ -178,7 +200,7 @@ def _respond(question, context, steps, compare_term, opts, reader, infer):
             if metrics["cache_hits"]:
                 result["interaction"] = "continue"
             result.update(answer)
-            remember(result, output, frames, scope, steps, context)
+            remember(result, output, frames, scope, steps, context, question=question)
             result["plan"] = steps
         metrics["execution_ms"] = round((time.monotonic() - planned) * 1000)
     except (ValueError, TypeError, KeyError, IndexError) as exc:
@@ -213,74 +235,8 @@ async def read_result_table(context: str) -> dict:
 @mcp.tool()
 async def analyze_records(plan_json: str, context: str = "") -> dict:
     """검증된 JSON 계획에 따라 조회·조인·필터·순위·통계·기간 비교를 실행합니다."""
-    if len(plan_json) > 12000:
-        raise ValueError("계획 길이를 확인하세요.")
     steps = decode(plan_json)
-    if steps[0]["op"] in {"answer", "clarify"}:
-        raise ValueError("대화는 ask를 사용해 주세요.")
     return await asyncio.to_thread(respond, "선행 결과를 요약해 주세요.", context=context, steps=steps)
-
-
-@mcp.tool()
-async def search_similar(
-    term: str, domain: Literal["company", "patent", "paper", "news"] = "company", limit: int = 5
-) -> dict:
-    """유사도 · 의미 유사도 검색
-    BGE-M3로 기업 사업·제품 또는 문서 후보의 의미 유사도를 계산합니다."""
-    return await asyncio.to_thread(
-        respond, "", steps=[{"op": "similar", "domain": domain, "term": term, "k": limit}]
-    )
-
-
-@mcp.tool()
-async def company_filings(names: list[str], year_from: int, year_to: int) -> dict:
-    """특허 · 기업별 특허 추이
-    기업명 또는 종목코드로 연도별 출원 건수와 전년 대비 증감을 계산합니다."""
-    return await asyncio.to_thread(
-        respond,
-        "",
-        steps=[
-            {"op": "companies", "names": names},
-            {"op": "filings", "from": 1, "years": [year_from, year_to]},
-            {"op": "compare", "from": 2},
-        ],
-    )
-
-
-@mcp.tool()
-async def extract_news_values(
-    term: str,
-    measure: Literal["level", "change", "rate", "point"] = "level",
-    year_from: int | None = None,
-    year_to: int | None = None,
-) -> dict:
-    """뉴스 · 기사 속 지표 추이
-    검색어 주변 수치와 관측 기간을 찾아 비교 기준이 같은 값을 기사 원문과 함께 표시합니다."""
-    step = {"op": "news_values", "term": term, "measure": measure}
-    if year_from is not None or year_to is not None:
-        if year_from is None or year_to is None:
-            raise ValueError("관측 기간의 시작 연도와 종료 연도를 모두 입력하세요.")
-        step["years"] = [year_from, year_to]
-    return await asyncio.to_thread(respond, term, steps=[step])
-
-
-@mcp.tool()
-async def news_series(
-    term: str,
-    year_from: int,
-    year_to: int,
-    by: Literal["year", "month"] = "month",
-    month_from: int | None = None,
-    month_to: int | None = None,
-) -> dict:
-    """뉴스 · 기사 건수 추이
-    제목에서 검색어가 확인된 기사를 월별 또는 연도별로 집계하고 증감률을 계산합니다."""
-    source = {"op": "news_counts", "term": term, "by": by, "years": [year_from, year_to]}
-    if month_from is not None or month_to is not None:
-        if year_from != year_to or by != "month" or month_from is None or month_to is None:
-            raise ValueError("월 범위는 같은 해에 시작월과 종료월을 함께 지정하세요.")
-        source["months"] = [month_from, month_to]
-    return await asyncio.to_thread(respond, "", steps=[source, {"op": "compare", "from": 1}])
 
 
 register(mcp, respond)

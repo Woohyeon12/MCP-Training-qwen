@@ -1,17 +1,22 @@
 import json
-from pathlib import Path
-import sys
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "remote"), str(ROOT / "sources")]
-from live_engine import run
-from live_results import analysis_plan, continuation, remember
-from live_summary import article_digest, bind_digest, document_text, extract_articles
-from live_summary import _sentences, advice_messages, advice_writer, advice_report, partial_articles
-from live_scope import Intent
-from local_data import news_page
-from report_cache import REPORTS, ResultCache
+from serving.cache import REPORTS, ResultCache
+from serving.engine import run
+from serving.memory import analysis_plan, continuation, remember
+from serving.scope import Intent
+from serving.summary import (
+    _sentences,
+    advice_messages,
+    advice_report,
+    advice_writer,
+    article_digest,
+    bind_digest,
+    document_text,
+    extract_articles,
+    partial_articles,
+)
+from tools.store import news_page
 
 
 class Safety(unittest.TestCase):
@@ -50,7 +55,9 @@ class Safety(unittest.TestCase):
         prompt, frozen = article_digest(selection, docs, "주요 사건을 요약해 줘")
         self.assertNotIn("782", prompt[1]["content"])
         self.assertEqual(frozen[1]["source"], two)
-        raw = json.dumps({"items": [dict(id=1, text=one), dict(id=2, text="북부지역 가동률이 78.2%였다.")]})
+        raw = json.dumps(
+            {"items": [dict(id=1, text=one), dict(id=2, text="북부지역 가동률이 78.2%였다.")]}
+        )
         kept = bind_digest(raw, frozen, partial=True)
         self.assertEqual(partial_articles([kept], docs)["excerpts"], {1: one})
         with self.assertRaises(ValueError):
@@ -61,7 +68,9 @@ class Safety(unittest.TestCase):
         self.assertTrue(Intent("다온의 성장 전략을 제안해 줘").strategy)
         self.assertFalse(Intent("가람전자 사업 전략을 보도한 기사를 요약해 줘").strategy)
         self.assertFalse(Intent("논문과 뉴스로 제품 개발 방향을 제안해 줘").strategy)
-        doc = dict(uid="B", title="부품 개발", body="부품 제조사는 공장에 저온 공정 시범 설비를 설치했다.")
+        doc = dict(
+            uid="B", title="부품 개발", body="부품 제조사는 공장에 저온 공정 시범 설비를 설치했다."
+        )
         _, proof = advice_messages("사업 방향을 제안해 줘", [doc])
         prompt, bound = advice_writer(
             "사업 방향을 제안해 줘", '{"source":8}', {8: (3, doc["body"]), 9: (4, "관련없는 자료")}
@@ -123,7 +132,9 @@ class Safety(unittest.TestCase):
         self.assertEqual(extract_articles(['{"items":'], docs)["excerpts"][1], proof)
 
     def test_portal_punctuation_variants(self):
-        a = dict(title="전력 수요…변화", date="2024-12-01", media="경제", body="관련 업계 전망입니다. " * 15)
+        a = dict(
+            title="전력 수요…변화", date="2024-12-01", media="경제", body="관련 업계 전망입니다. " * 15
+        )
         b = dict(a, title="전력 수요··· 변화", media="경제; 포털")
         c = dict(a, title="다음 기사", body="다른 기사입니다. " * 10)
         page, skipped = news_page([a, b, c], 2)
@@ -144,7 +155,10 @@ class Safety(unittest.TestCase):
         def reader(*_):
             return dict(rows=rows, source="test", asof="now")
 
-        plan = [dict(op="paper_count", years=[2000, 2010]), {"op": "rank", "from": 1, "key": "count", "k": 1}]
+        plan = [
+            dict(op="paper_count", years=[2000, 2010]),
+            {"op": "rank", "from": 1, "key": "count", "k": 1},
+        ]
         frames = {}
         a, o = run(plan, reader, frames=frames)
         remember(a, o, frames, "test", plan, "")

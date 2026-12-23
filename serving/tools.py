@@ -112,7 +112,7 @@ def register(mcp, respond):
     @mcp.tool()
     async def count_patents_by_year(year_from: int, year_to: int) -> dict:
         """특허 · 수록 기업·집단 출원 집계
-        기업 명부와 공시 집단의 고유 출원번호를 연도별로 셉니다. 출원 집계는 2021~2025년입니다."""
+        기업 명부와 공시 집단의 고유 출원번호를 연도별로 셉니다. 집계 범위는 수록 기간을 따릅니다."""
         return await execute({"op": "patent_count", "years": [year_from, year_to]})
 
     @mcp.tool()
@@ -265,3 +265,61 @@ def register(mcp, respond):
         return await execute(
             companies(*names), after("news_counts", years=[year_from, year_to], by="year")
         )
+
+    @mcp.tool()
+    async def search_similar(
+        term: str, domain: Literal["company", "patent", "paper", "news"] = "company", limit: int = 5
+    ) -> dict:
+        """유사도 · 의미 유사도 검색
+        BGE-M3로 기업 사업·제품 또는 문서 후보의 의미 유사도를 계산합니다."""
+        return await asyncio.to_thread(
+            respond, "", steps=[{"op": "similar", "domain": domain, "term": term, "k": limit}]
+        )
+
+    @mcp.tool()
+    async def company_filings(names: list[str], year_from: int, year_to: int) -> dict:
+        """특허 · 기업별 특허 추이
+        기업명 또는 종목코드로 연도별 출원 건수와 전년 대비 증감을 계산합니다."""
+        return await asyncio.to_thread(
+            respond,
+            "",
+            steps=[
+                {"op": "companies", "names": names},
+                {"op": "filings", "from": 1, "years": [year_from, year_to]},
+                {"op": "compare", "from": 2},
+            ],
+        )
+
+    @mcp.tool()
+    async def extract_news_values(
+        term: str,
+        measure: Literal["level", "change", "rate", "point"] = "level",
+        year_from: int | None = None,
+        year_to: int | None = None,
+    ) -> dict:
+        """뉴스 · 기사 속 지표 추이
+        검색어 주변 수치와 관측 기간을 찾아 비교 기준이 같은 값을 기사 원문과 함께 표시합니다."""
+        step = {"op": "news_values", "term": term, "measure": measure}
+        if year_from is not None or year_to is not None:
+            if year_from is None or year_to is None:
+                raise ValueError("관측 기간의 시작 연도와 종료 연도를 모두 입력하세요.")
+            step["years"] = [year_from, year_to]
+        return await asyncio.to_thread(respond, term, steps=[step])
+
+    @mcp.tool()
+    async def news_series(
+        term: str,
+        year_from: int,
+        year_to: int,
+        by: Literal["year", "month"] = "month",
+        month_from: int | None = None,
+        month_to: int | None = None,
+    ) -> dict:
+        """뉴스 · 기사 건수 추이
+        제목에서 검색어가 확인된 기사를 월별 또는 연도별로 집계하고 증감률을 계산합니다."""
+        source = {"op": "news_counts", "term": term, "by": by, "years": [year_from, year_to]}
+        if month_from is not None or month_to is not None:
+            if year_from != year_to or by != "month" or month_from is None or month_to is None:
+                raise ValueError("월 범위는 같은 해에 시작월과 종료월을 함께 지정하세요.")
+            source["months"] = [month_from, month_to]
+        return await asyncio.to_thread(respond, "", steps=[source, {"op": "compare", "from": 1}])

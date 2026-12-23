@@ -3,9 +3,11 @@
 from contextlib import AbstractContextManager
 from copy import deepcopy
 
-from serving.query import Query
+from serving.indicators import verified_values
 from settings import fingerprint
-from sources.store import Store
+from tools.config import TOOLS
+from tools.query import Query
+from tools.store import Store
 
 
 class Evidence(AbstractContextManager):
@@ -23,7 +25,7 @@ class Evidence(AbstractContextManager):
     def __call__(self, name, args):
         key = fingerprint([name, args])
         if key not in self.responses:
-            if self.reads >= 20:
+            if self.reads >= TOOLS["max_reads"]:
                 raise ValueError("한 요청의 로컬 조회 한도를 초과했습니다.")
             if self.store is None:
                 self.store = self.factory()
@@ -39,7 +41,8 @@ class Evidence(AbstractContextManager):
 class Lookup:
     """Bind each source action to its observed inputs and preserve the original search filters."""
 
-    def __init__(self, reader, previous=None):
+    def __init__(self, reader, previous=None, select_values=None):
+        self.select_values = select_values
         self.previous = previous
         self.q = Query(reader)
         self.searches = {}
@@ -60,7 +63,11 @@ class Lookup:
             return self.q.rollup(step, source)
         if parents and not parents[0]:
             raise ValueError("선행 조회 결과가 비어 있습니다.")
-        rows = self.q.fetch(step, parents[0] if parents else [])
+        rows = self.q.fetch(step, parents[0] if "from" in step else [])
+        if step["op"] == "news_values":
+            rows, note = verified_values(step, rows, self.select_values)
+            if note:
+                self.q.warnings.append(note)
         options = self.q.selections.get(n, [])
         if len(options) == 1:
             kind, args = options[0]

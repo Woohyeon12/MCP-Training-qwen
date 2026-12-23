@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent
-CONFIG = HOME / "config.json"
+CONFIG = HOME / "config"
 
 
 def data_dir():
@@ -15,7 +15,27 @@ def data_dir():
 
 
 def read(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    path = Path(path)
+    if path != CONFIG:
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    merged = {}
+    for name in ("model", "training", "evaluation", "execution", "tools"):
+        part = read(path / f"{name}.json")
+        if not isinstance(part, dict) or merged.keys() & part.keys():
+            raise ValueError(f"Invalid or duplicate settings in {name}.json")
+        merged.update(part)
+    return merged
+
+
+EXECUTION = read(CONFIG / "execution.json")["execution"]
+for key, value in EXECUTION.items():
+    if type(value) is not int or value < 1:
+        raise ValueError(f"Invalid execution limit: {key}")
+
+
+def prompt(name):
+    return (HOME / "prompts" / f"{name}.txt").read_text(encoding="utf8")
 
 
 def write(path, payload):

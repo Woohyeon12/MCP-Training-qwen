@@ -30,9 +30,11 @@
 import csv
 from pathlib import Path
 
+
 def rows(name):
     with (Path("docs/metrics") / (name + ".csv")).open(encoding="utf-8") as stream:
         return list(csv.DictReader(stream))
+
 
 history = rows("policy-history")
 sft = rows("sft-search")
@@ -47,7 +49,9 @@ for r in feedback:
     assert int(r["fixed"]) - int(r["regressed"]) == int(r["net"]) == int(r["passed"]) - 1398
 alpha = {r["subset"]: int(r["corrected"]) for r in regrade if r["policy"] == "alpha"}
 for r in regrade:
-    assert int(r["corrected"]) - alpha[r["subset"]] == int(r["fixed_vs_alpha"]) - int(r["regressed_vs_alpha"])
+    assert int(r["corrected"]) - alpha[r["subset"]] == int(r["fixed_vs_alpha"]) - int(
+        r["regressed_vs_alpha"]
+    )
 for r in prompts:
     assert int(r["final_pass"]) == 10 + int(r["fixed_vs_baseline"]) - int(r["regressed_vs_baseline"])
 assert max(int(r["final_pass"]) for r in prompts) == 36

@@ -1,12 +1,15 @@
 """One routing decision. A general answer must not need a data source."""
 
-from core.trajectory import MAX_STEPS, Fault, Session
+from core.schema import MAX_STEPS
+from core.trajectory import Session
+from core.validator import Fault
 from serving.evidence import Lookup
 from serving.planner import check, propose
 from serving.synthesis import OUTLOOK
+from settings import EXECUTION
 
 
-def route(question, previous, compare_term, mode, reader, decide, metrics):
+def route(question, previous, compare_term, mode, reader, decide, metrics, select_values=None):
     if mode == "steps":
         steps, outlook, _ = propose(question, {}, previous, compare_term, decide, metrics)
         return steps, outlook
@@ -17,7 +20,7 @@ def route(question, previous, compare_term, mode, reader, decide, metrics):
         if not previous:
             raise ValueError("비교할 직전 표가 필요합니다.")
         prompt += "\n직전 검색과 동일한 조건으로 비교할 검색어 " + compare_term
-    lookup = Lookup(reader, previous)
+    lookup = Lookup(reader, previous, select_values)
 
     def fetch(index, step, parents):
         first = session.steps.get(1, {})
@@ -34,7 +37,7 @@ def route(question, previous, compare_term, mode, reader, decide, metrics):
     for _ in range(MAX_STEPS + 1):
         metrics["router_calls"] += 1
         try:
-            session.issue(decide(session.history, 1024))
+            session.issue(decide(session.history, EXECUTION["trajectory_tokens"]))
         except Fault as exc:
             cause = exc.__cause__
             if isinstance(cause, ValueError):

@@ -1,0 +1,32 @@
+{
+  "execution": {
+    "max_steps": 12,
+    "max_rows": 5000,
+    "preview_rows": 12,
+    "preview_chars": 1800,
+    "synthesis_chars": 17500,
+    "max_plan_chars": 12000,
+    "preview_field_chars": 240,
+    "max_question_chars": 4000,
+    "recent_years": 5,
+    "max_documents": 8,
+    "cache_ttl_seconds": 28800,
+    "cache_entries": 256,
+    "cache_bytes": 100663296,
+    "read_timeout_seconds": 500,
+    "model_timeout_seconds": 420,
+    "trajectory_tokens": 1024,
+    "plan_tokens": 680,
+    "followup_tokens": 760,
+    "answer_tokens": 550,
+    "value_tokens": 400,
+    "paper_tokens": 1550,
+    "summary_tokens": 700,
+    "max_join_rows": 2000,
+    "default_k": 5,
+    "history_turns": 6,
+    "history_bytes": 24000,
+    "history_reply_chars": 1200,
+    "max_recent_papers": 5000
+  }
+}

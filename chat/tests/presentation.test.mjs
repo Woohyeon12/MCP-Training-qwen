@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {articleItems,excerpt,previewTable,publicLink} from '../web/presentation.mjs';
-import {chartOptions} from '../web/charts.mjs';
-import {analyze} from '../web/insights.mjs';
-import {report} from '../web/export.mjs';
+import {articleItems,excerpt,previewTable,publicLink} from '../../web/presentation.mjs';
+import {chartOptions} from '../../web/charts.mjs';
+import {analyze} from '../../web/insights.mjs';
+import {report} from '../../web/export.mjs';
 
 const newsTable=()=>({
   kind:'table',title:'뉴스 · 5건',step:1,keys:['title','body','date','media','url'],

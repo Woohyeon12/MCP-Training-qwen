@@ -25,7 +25,7 @@ ask(question, context?)
 
 [라우터](serving/routing.py)가 정책 출력을 읽고 [서버](serving/server.py)가 답변 경로를 실행한다. 일반 대화와 조건 확인에는 SQLite를 열지 않는다. 잘못된 계획을 임의의 일반 답변으로 바꾸지 않는다. 결과의 `route`, `state`, `timing.source_reads`, `trace`로 분기와 실제 읽기 횟수를 구별할 수 있다.
 
-[config.json](config.json)의 `serve.mode`로 입력 형식을 정한다.
+[config/model.json](config/model.json)의 `serve.mode`로 입력 형식을 정한다.
 
 | 모드 | 첫 결정 | 후속 행동 |
 | --- | --- | --- |
@@ -33,6 +33,21 @@ ask(question, context?)
 | `steps` | 기본 모델이 `{"route":"answer"}`, `{"route":"clarify","reason":"…"}` 또는 `{"steps":[…]}` 중 하나를 출력 | 명시한 계획을 검증하고 실행한다. 오류가 있으면 한 번 다시 요청한다. |
 
 `trajectory`에서 `answer`와 `clarify`는 독립된 제어 동작이다. 정책은 결정과 종료를 학습하고, 답변 본문은 별도의 `writer`가 작성한다. 결과를 계산할 때는 반환된 표 전체를 사용한다. 모델이 관찰하는 미리보기에는 최대 12행과 생략 여부가 포함된다.
+
+## 공통 실행기와 설정
+
+[계획 검증](core/schema.py)에서 도구 인수와 참조 순서를 검사하고 [공통 실행기](core/executor.py)에서 선행 결과를 인수에 연결한다. [학습 자료 생성](generation/dataset.py)은 조회 근거를 고정하고 [학습과 평가](core/replay.py)는 고정한 근거로 같은 연산을 다시 실행한다. [서비스](serving/engine.py)는 읽기 전용 자료를 조회하고 표시용 표와 설명을 작성한다. 도구를 추가할 때는 [조회 조건 연결](tools/query.py), [저장소](tools/store.py), [MCP 등록](serving/tools.py)과 [경로 비교 테스트](tests/test_sources.py)를 함께 확인한다.
+
+| 변경할 내용 | 파일 |
+| --- | --- |
+| 모델, 로컬 포트, SSH 경로, 브라우저 모델 선택 | [model.json](config/model.json) |
+| 생성 분포, 깊이, SFT, GRPO 후보와 주기 | [training.json](config/training.json) |
+| 채점 가중치, 부분점수와 난도 기준 | [evaluation.json](config/evaluation.json) |
+| 최대 단계, 미리보기, 토큰 예산, 캐시와 시간 제한 | [execution.json](config/execution.json) |
+| 자료 파일명, 조회 한도, 임베딩 | [tools.json](config/tools.json) |
+| 생성, 경로 선택, 실행계획, 근거 판별과 요약 지시 | [prompts](prompts/) |
+
+이미 시작한 학습에는 실행 당시 설정을 사용한다. 학습 조건을 변경하면 새 `--run` 디렉터리로 시작한다. `news_values`를 포함한 정답 생성에는 로컬 `serve.writer`가 필요하다. 작성 모델은 기사 후보 중 번호를 고르고 코드는 원문에 있는 지표명, 기간과 단위를 확인한다. 선택 근거가 부족하거나 충돌하면 정답 생성을 중단한다.
 
 ## 실행 준비
 
@@ -53,11 +68,11 @@ python pipeline.py --help
 | `--test` | 분리 검사·최종 평가 | 별도 동결 시험 자료. 후보 선별과 모델 선택에 사용하지 않는다. |
 | `--base` | 학습 | 로컬 Qwen3.5-35B-A3B 모델 및 토크나이저 경로. |
 
-기존 동결 자료가 있으면 생성 단계를 건너뛰어도 된다. 조회 어댑터는 [자료 저장소](sources/store.py)와 [기업 지표](sources/business.py)의 스키마를 따른다. 새 DB를 구축하거나 운영 DB에 연결하는 기능은 제공하지 않는다.
+기존 동결 자료가 있으면 생성 단계를 건너뛰어도 된다. 조회 어댑터는 [자료 저장소](tools/store.py)와 [기업 지표](tools/business.py)의 스키마를 따른다. 새 DB를 구축하거나 운영 DB에 연결하는 기능은 제공하지 않는다.
 
 ## 생성과 검산
 
-[생성 지시](prompts/author.txt)와 [학습·실행 지시](prompts/trajectory.txt)를 분리했다. GPT-OSS 120B를 사용할 경우 로컬 `/v1/completions`에 `config.json`의 `generation.model` 이름으로 준비한다. 생성 입력은 JSONL 한 줄에 한 문항이다. 각 줄에 `split`, `stratum`, `depth`와 생성용 `brief` 또는 검토한 `question`·`steps`를 넣는다. 후속 질문은 직전 표를 만드는 `setup` 배열을 함께 넣는다.
+[생성 지시](prompts/author.txt)와 [학습·실행 지시](prompts/trajectory.txt)를 분리했다. GPT-OSS 120B를 사용할 경우 로컬 `/v1/completions`에 `config/training.json`의 `generation.model` 이름으로 준비한다. 생성 입력은 JSONL 한 줄에 한 문항이다. 각 줄에 `split`, `stratum`, `depth`와 생성용 `brief` 또는 검토한 `question`·`steps`를 넣는다. 후속 질문은 직전 표를 만드는 `setup` 배열을 함께 넣는다.
 
 ```jsonl
 {"split":"train","stratum":"route","depth":0,"brief":"조회가 필요 없는 업무 문서 작성 요청"}
@@ -93,8 +108,17 @@ python pipeline.py train --data private/splits --test private/test.json.gz --bas
 
 - SFT는 NF4로 적재한 모델의 언어 계층에 LoRA를 적용한다. 사용자 질문과 도구 관찰은 손실 계산에서 제외한다. 설정한 문맥 길이나 턴 예산을 초과하면 학습을 중지한다.
 - GRPO는 후보별 8회 탐색 후 성공이 없으면 16회, 성공이 1~2회면 8회 더 탐색한다. 전부 실패한 사례는 검토 목록에 남긴다. 복구 가능한 320건과 정답 유지 80건을 목표로 선별한다. 수량이 부족하면 갱신을 중지한다.
-- 갱신 시 현재 정책에서 다시 표본을 생성한다. 성공과 보상 차이가 있는 그룹의 경로 보상과 턴별 보상을 결합한다. 기준 SFT와의 KL 항과 기존 정답 유지 손실을 함께 사용한다.
+- 갱신 시 현재 정책에서 다시 표본을 생성한다. 성공과 보상 차이가 있는 그룹의 경로 보상과 턴별 보상을 결합한다. 각 주기의 시작 가중치에 대한 KL 항과 기존 정답 유지 손실을 함께 사용한다.
+- [기본 일정](training/cycles.py)은 10주기다. 주기별로 오류 후보 32건과 정답 유지 8건을 배정하고 검증 30건으로 다음 주기의 시작 가중치를 정한다. 8개씩 생성하며 누적 16·32·64·100회에서 갱신에 쓸 수 있는지 확인한다. 실패 경로에는 양의 학습 신호를 주지 않는다. 주기별 검증을 마친 뒤 전체 검증과 별도 조합 검사로 채택 여부를 결정한다.
 - `validation.json`에 선택 근거를, `comparison.md`와 `comparison.json`에 기본·SFT·GRPO의 문항별 정오 변화와 누락을 기록한다. 측정 범위는 호출, 인수, 결과, 근거 연결과 종료다. 모델은 자동 배포하지 않는다.
+
+### 저장한 응답 다시 채점하기
+
+```bash
+python pipeline.py evaluate --panel private/test.json.gz --baseline private/run/scores/base-locked.json --candidate private/run/scores/grpo-locked.json
+```
+
+[오프라인 재채점](evaluation/runner.py)은 문항과 응답 ID를 맞춰 원본 호출과 종료를 다시 검사한다. 응답 시간은 최초 측정값이다. 모델 추론이나 최종 서술의 품질 평가는 별도다. 이 명령은 결과를 표준 출력에만 쓴다.
 
 ## MCP 실행
 
@@ -112,8 +136,10 @@ python pipeline.py serve
 | --- | --- |
 | [core](core/) | 도구 계약, 표 계산, 재생 식별자, 실행 상태와 근거 검사 |
 | [generation](generation/) | 생성 지시 조립, GPT-OSS 요청, 자료 고정, 분할 검수 |
-| [training](training/) | 토큰 마스킹, SFT, 후보 탐색, 보상과 갱신, 비교표 |
+| [training](training/) | 토큰 마스킹, SFT, 후보 탐색, 보상과 갱신, 주기별 채택 |
+| [evaluation](evaluation/) | 동결 문항 채점, 모델 비교와 보고서 |
+| [web](web/) | 브라우저 화면, 차트, 내보내기 |
 | [serving](serving/) | 경로 결정, MCP 도구 등록, 계획 실행, 근거 요약과 결과 보관 |
-| [sources](sources/) | 로컬 문서, 재무·기술, 저자 소속과 기사 속 수치 조회 |
+| [tools](tools/) | 로컬 문서, 재무·기술, 저자 소속과 기사 속 수치 조회 |
 | [tests](tests/) | 대화 분기, 근거 연결, 조기 종료, 분할 및 후보 선별 검사 |
 | [chat](chat/) | MCP TEST 웹 화면, SSH 연결, 로컬 자료 조회, 단계별 결과와 내보내기 |

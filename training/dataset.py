@@ -7,7 +7,8 @@ from collections import Counter
 from pathlib import Path
 from struct import pack
 
-from core.trajectory import LIVE_FIELDS, compact, instruction, teacher
+from core.schema import FIELDS
+from core.trajectory import compact, instruction, teacher
 from settings import checksum, write
 
 
@@ -95,7 +96,7 @@ def export(cases, path, *, tok=None, cfg=None):
         "turns": turns,
         "assistant_turns": sum(k * v for k, v in turns.items()),
         "action_counts": actions,
-        "operations": len(LIVE_FIELDS),
+        "operations": len(FIELDS),
         "replayed": sum(turns.values()),
     }
     if tok is not None:
@@ -126,11 +127,15 @@ def prepare(tok, root, run, cfg, base):
             rows = json.load(f)
         ready["splits"][name] = export(rows, data / name, tok=tok, cfg=cfg)
     write(data / "READY.json", ready)
+    policy = cfg.get("schedule", {})
+    parameters = {**cfg["sft"], "seed": cfg["seed"]}
+    if policy:
+        parameters.update(policy["sft"], max_grad_norm=policy["max_grad_norm"])
     write(
         run / "training.json",
         {
             "base_model": base,
-            "parameters": {**cfg["sft"], "seed": cfg["seed"]},
+            "parameters": parameters,
             "dataset_sha256": checksum(data / "READY.json"),
         },
     )

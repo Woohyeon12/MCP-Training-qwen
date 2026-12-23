@@ -1,0 +1,142 @@
+{
+  "seed": 42,
+  "diversity": {
+    "minimum_graphs": 330,
+    "sector_share": 0.02
+  },
+  "sizes": {
+    "train": 3000,
+    "validation": 300,
+    "unseen": 200,
+    "pool": 6000,
+    "test": 500
+  },
+  "by_depth": {
+    "user": [
+      0,
+      120,
+      260,
+      310,
+      280,
+      180,
+      40,
+      10,
+      0
+    ],
+    "cross": [
+      0,
+      0,
+      60,
+      90,
+      110,
+      120,
+      50,
+      80,
+      90
+    ],
+    "correction": [
+      0,
+      30,
+      80,
+      130,
+      130,
+      90,
+      40,
+      40,
+      60
+    ],
+    "followup": [
+      0,
+      0,
+      50,
+      70,
+      80,
+      60,
+      20,
+      20,
+      0
+    ],
+    "route": [
+      300,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "sft": {
+    "epochs": 1,
+    "learning_rate": 1e-05,
+    "lora_rank": 16,
+    "lora_alpha": 32,
+    "gradient_accumulation": 8,
+    "max_length": 16384
+  },
+  "probe": {
+    "wave": 300,
+    "first": 8,
+    "retry_zero": 16,
+    "retry_rare": 8,
+    "temperature": 0.8,
+    "top_p": 0.95,
+    "max_new_tokens": 1024
+  },
+  "cohort": {
+    "complex": 120,
+    "dependency": 80,
+    "omission": 60,
+    "arguments": 60,
+    "retain": 80
+  },
+  "grpo": {
+    "learning_rate": 2e-06,
+    "epochs": 1,
+    "group_size": 8,
+    "clip": 0.2,
+    "kl_beta": 0.02,
+    "anchor_weight": 0.2,
+    "gradient_accumulation": 4
+  },
+  "protocol": "trajectory",
+  "generation": {
+    "port": 8001,
+    "model": "gpt-oss-120b",
+    "max_tokens": 900,
+    "retries": 4,
+    "temperature": 0.82,
+    "top_p": 0.95,
+    "request_attempts": 4,
+    "backoff_seconds": 3
+  },
+  "schedule": {
+    "cycles": 10,
+    "sample_targets": [
+      16,
+      32,
+      64,
+      100
+    ],
+    "checkpoint_every": 5,
+    "score_every": 10,
+    "sft": {
+      "warmup_ratio": 0.05,
+      "min_warmup_steps": 5,
+      "logging_steps": 5,
+      "save_steps": 50,
+      "save_total_limit": 1,
+      "lr_scheduler_type": "cosine",
+      "weight_decay": 0.01
+    },
+    "max_grad_norm": 1.0,
+    "max_clipped_fraction": 0.5,
+    "min_correct_gain": 1,
+    "min_reward_gain": 0.0,
+    "min_reward_spread": 0.08,
+    "turn_weight": 0.3,
+    "max_advantage": 3.0
+  }
+}

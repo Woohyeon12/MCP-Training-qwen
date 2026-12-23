@@ -1,0 +1,4 @@
+한 검색어의 전체 일치 건수만 묻는다. 검색어와 기간·필드 조건을 원문대로 지정한 뒤 rollup 한 번으로 종료한다.
+표시용 limit, 초록·기사 요약, summary, 임의의 연도는 넣지 않는다. 소속만 묻는 논문은 field=affiliation, 범위 미지정은 all.
+예시 X 논문 수 → {"steps":[{"op":"papers","term":"X","field":"all"},{"op":"rollup","from":1,"by":"total","key":"count"}]}
+예시 Y 기사 몇 건 → {"steps":[{"op":"news","term":"Y"},{"op":"rollup","from":1,"by":"total","key":"count"}]}

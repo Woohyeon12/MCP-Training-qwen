@@ -1,36 +1,38 @@
 """Read-only analysis MCP endpoint. No implicit substitution of benchmark data."""
 
 import asyncio
-import os
 import json
+import os
 import re
 import time
-from typing import Literal
 from functools import lru_cache
 from threading import Lock
+from typing import Literal
 
-from mcp.server.mcpserver import Context
 import contracts
 import resident
-import live_sector
-import live_reference
-from live_context import ACTIONS, TurnContext
-import live_insight
-import live_brief
-from live_research import Research
-from live_engine import run, table, structure, progress_blocks
-import live_synthesis
-from live_values import selection_messages, series
-from live_plan import bind_summary, decode
-from live_summary import summarize_documents, summarize_table
-from live_planner import conversation_messages, propose, recalled_text
-from live_results import remember, write_recap, grounded_text
-from live_scope import Intent
-from live_constraints import absolute_turn, MISSING_CONTEXT
-from live_verify import verify_answer
 from live_stdio import Reader
-from live_reports import register
-from report_cache import REPORTS
+from mcp.server.mcpserver import Context
+
+from core.planner import bind_summary
+from core.schema import decode
+from serving import brief as live_brief
+from serving import insight
+from serving import reference as live_reference
+from serving import synthesis as live_synthesis
+from serving.cache import REPORTS
+from serving.constraints import MISSING_CONTEXT, absolute_turn
+from serving.context import ACTIONS, TurnContext
+from serving.engine import progress_blocks, run, structure, table
+from serving.indicators import value_selector
+from serving.memory import remember, write_recap
+from serving.planner import conversation_messages, propose, recalled_text
+from serving.research import Research
+from serving.scope import Intent
+from serving.tools import register
+from serving.verify import verify_answer
+from serving.writer import Writer
+from settings import EXECUTION
 
 mcp = contracts.ReadServer("MCP TEST · PC 로컬")
 
@@ -43,7 +45,7 @@ class LocalReader:
         self.registry = None
         self.release = None
         self.coverage = {}
-        self.model_gpu = None
+        self.workers = {}
         self.lock = Lock()
 
     def __call__(self, name, args):
@@ -68,16 +70,19 @@ reader = LocalReader()
 @mcp.tool()
 async def ktl_chat_status() -> dict:
     """PC 시험 자료의 수록 범위와 상주 모델 상태."""
-    info = resident.status()
-    reader.model_gpu = info.get("gpu")
+    reader.workers = {
+        model: await asyncio.to_thread(resident.model_status, model) for model in resident.ACTIVE
+    }
+    info = reader.workers["base"]
     result = await asyncio.to_thread(reader, "coverage", {})
     return dict(
         dataset="PC 로컬 자료",
         split="local",
         coverage=result["rows"][0],
         tools=len(await mcp.list_tools()),
-        model="Qwen3.5-35B-A3B",
-        active_models=["base"],
+        model=resident.CONFIG["model"],
+        active_models=list(resident.ACTIVE),
+        model_workers=reader.workers,
         gpu=info.get("gpu"),
         model_state=info["state"],
         model_worker=info,
@@ -95,36 +100,13 @@ def tokenizer():
     return AutoTokenizer.from_pretrained(path, local_files_only=True)
 
 
-# The single resident GPU admits one generation at a time. Queue overlapping
-# chat requests here instead of exhausting Busy retries while an abstract is summarized.
-_generation_lock = Lock()
-
-
 def generate(prompt, model, budget):
-    if not _generation_lock.acquire(timeout=120):
-        raise resident.Busy("35B 요청이 밀려 있습니다. 잠시 뒤 다시 시도하세요.")
-    try:
-        return _generate(prompt, model, budget)
-    finally:
-        _generation_lock.release()
-
-
-def _generate(prompt, model, budget):
     tok = tokenizer()
-    text = tok.apply_chat_template(prompt, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+    text = tok.apply_chat_template(
+        prompt, tokenize=False, add_generation_prompt=True, enable_thinking=False
+    )
     ids = tok(text, add_special_tokens=False)["input_ids"]
-    if len(ids) + budget > 31000:
-        raise ValueError("요약에 사용할 문서 수를 줄여 주세요.")
-    deadline = time.monotonic() + 420
-    for attempt in range(12):
-        try:
-            with resident.session(deadline) as proc:
-                result = proc.generate(ids, budget, mode="router")
-            break
-        except resident.Busy:
-            if attempt == 11:
-                raise
-            time.sleep(1.5)
+    result = resident.generate(model, ids, budget)
     if not result.get("finished") or not result.get("text", "").strip():
         raise ValueError("모델이 응답을 완성하지 못했습니다.")
     return result["text"].strip()
@@ -162,7 +144,7 @@ def _interpret_prior(question, ref, history, scope, model, result, metrics, phas
     if saved["tool"] != "recap":
         # Keep the selected table isolated, even if it came from a multi-source answer.
         source = dict(
-            basis=live_insight.selected_records(source),
+            basis=insight.selected_records(source),
             reportKey=key,
             report_title="선택한 자료 보고서",
             result_complete=True,
@@ -204,7 +186,7 @@ def _interpret_prior(question, ref, history, scope, model, result, metrics, phas
     if route == "explain":
         result.update(
             mode="자료 번호 대조 · PC 로컬",
-            blocks=live_insight.explain_position(question, source, ref.get("item_index")),
+            blocks=insight.explain_position(question, source, ref.get("item_index")),
             state="complete",
             note="",
         )
@@ -234,8 +216,8 @@ def _interpret_prior(question, ref, history, scope, model, result, metrics, phas
             result["mode"] = "직전 분석으로 보고서 작성 · PC 로컬"
             metrics["reused_analysis"] = True
         else:
-            evidence = live_insight.title_source(question, source) if route == "titles" else source
-            blocks, total, used = live_insight.interpret(
+            evidence = insight.title_source(question, source) if route == "titles" else source
+            blocks, total, used = insight.interpret(
                 question, evidence, write, digest=analysis in ("digest", "titles")
             )
             if route == "titles":
@@ -261,7 +243,7 @@ def _interpret_prior(question, ref, history, scope, model, result, metrics, phas
         if blocks[0].get("coverageIssue"):
             note = (note + " " + blocks[0]["coverageIssue"]).strip()
         if report and analysis != "observed":
-            blocks_for_display = live_insight.report_sections(blocks)
+            blocks_for_display = insight.report_sections(blocks)
         else:
             blocks_for_display = blocks
         result.update(blocks=blocks_for_display, state="partial" if note else "complete", note=note)
@@ -302,8 +284,8 @@ def respond(
     reference=None,
     on_update=None,
 ):
-    if model != "base":
-        raise ValueError("기존 비교용 LoRA는 서비스에서 제외했습니다.")
+    if model not in resident.ACTIVE:
+        raise ValueError("사용할 수 없는 모델입니다.")
     started = time.monotonic()
 
     def phase(label):
@@ -318,7 +300,7 @@ def respond(
     cached = REPORTS.get(scope, context)
     previous = cached["output"] if cached else None
     metrics = {
-        "gpu": reader.model_gpu,
+        "gpu": reader.workers.get(model, {}).get("gpu"),
         "router_calls": 0,
         "rag_calls": 0,
         "policy_calls": 0,
@@ -338,7 +320,12 @@ def respond(
     try:
         ref = live_reference.validate_reference(reference)
         if "analysisBack" in ref:
-            if steps is not None or context or compare_term or not 1 <= len(question.strip()) <= 4000:
+            if (
+                steps is not None
+                or context
+                or compare_term
+                or not 1 <= len(question.strip()) <= EXECUTION["max_question_chars"]
+            ):
                 raise ValueError("한 번에 한 조회 결과만 해석할 수 있습니다.")
             _interpret_prior(question, ref, history, scope, model, result, metrics, phase)
             elapsed = round((time.monotonic() - started) * 1000)
@@ -363,7 +350,9 @@ def respond(
         if (
             context
             and not previous
-            and not (steps is None and context == ref.get("key") and (ref.get("cited") or ref.get("listed")))
+            and not (
+                steps is None and context == ref.get("key") and (ref.get("cited") or ref.get("listed"))
+            )
         ):
             result["expired"] = True
             raise ValueError(
@@ -371,15 +360,19 @@ def respond(
             )
         planned_by_model = steps is None
         if planned_by_model:
-            if not 1 <= len(question.strip()) <= 4000:
+            if not 1 <= len(question.strip()) <= EXECUTION["max_question_chars"]:
                 raise ValueError("질문 길이를 확인하세요.")
             # Reuse catalogue metadata from the status handshake. A greeting never opens the data source.
             coverage = reader.coverage
-            ask = lambda prompt, n: generate(prompt, model, n)
+
+            def ask(prompt, n):
+                return generate(prompt, model, n)
 
             def research(brief):
                 planned = time.monotonic()
-                metrics.update(interpretation_ms=round((planned - started) * 1000), plan_source="observed")
+                metrics.update(
+                    interpretation_ms=round((planned - started) * 1000), plan_source="observed"
+                )
                 phase("요청한 자료별로 원문을 확인하고 후속 조회를 결정합니다.")
                 investigation = Research(question, brief, reader, ask, metrics, notify, on_update)
                 answer, output, frames, steps = investigation.run()
@@ -450,7 +443,9 @@ def respond(
                 metrics["interpretation_ms"] = round((time.monotonic() - started) * 1000)
                 _interpret_prior(question, lookup, history, scope, model, result, metrics, phase)
                 elapsed = round((time.monotonic() - started) * 1000)
-                metrics.update(remote_total_ms=elapsed, execution_ms=elapsed - metrics["interpretation_ms"])
+                metrics.update(
+                    remote_total_ms=elapsed, execution_ms=elapsed - metrics["interpretation_ms"]
+                )
                 result["timing"] = metrics
                 return result
             if (
@@ -572,7 +567,11 @@ def respond(
             )
         elif action["op"] == "recall" or (action["op"] == "continue" and not history):
             metrics["mcp_calls"] = 0
-            if history and action["back"] <= len(history) and history[-action["back"]].get(action["speaker"]):
+            if (
+                history
+                and action["back"] <= len(history)
+                and history[-action["back"]].get(action["speaker"])
+            ):
                 metrics["recall_offset"] = action["back"]
             result.update(
                 state="answered",
@@ -590,8 +589,10 @@ def respond(
                 recent = recent[: len(recent) - choice.back + 1]
             if recent:
                 metrics["history_used"] = len(recent)
-            phase("대화 기록을 참고해 답변을 작성하고 있습니다." if recent else "답변을 작성하고 있습니다.")
-            reply = generate(conversation_messages(question, recent), model, 550)
+            phase(
+                "대화 기록을 참고해 답변을 작성하고 있습니다." if recent else "답변을 작성하고 있습니다."
+            )
+            reply = generate(conversation_messages(question, recent), model, EXECUTION["answer_tokens"])
             metrics["direct_answer_ms"] = round((time.monotonic() - before) * 1000)
             result.update(
                 state="answered",
@@ -605,101 +606,18 @@ def respond(
                 ["previous", "summary"],
             )
 
-            def write_response(prompt, budget):
-                metrics["rag_calls"] += 1
-                return generate(prompt, model, budget)
-
-            def summarize(rows):
-                papers = sum(bool(r.get("cn") and r.get("abstract")) for r in rows)
-                articles = sum(bool(r.get("uid") and r.get("body")) for r in rows)
-                before = time.monotonic()
-                try:
-                    if rows and papers + articles == len(rows):
-                        return summarize_documents(
-                            question,
-                            rows,
-                            write_response,
-                            metrics,
-                            phase,
-                            papers=papers,
-                            articles=articles,
-                            advise=advise,
-                            profile=intent.profile,
-                        )
-                    if digest := live_insight.financial_digest(rows):
-                        return dict(computed=True, text=digest)
-                    return summarize_table(question, rows, write_response)
-                finally:
-                    metrics["rag_ms"] = round((time.monotonic() - before) * 1000)
-
-            def select_values(step, rows):
-                before = time.monotonic()
-                prompt = selection_messages(question, step, rows)
-                try:
-                    for attempt in range(2):
-                        raw = write_response(prompt, 400)
-                        try:
-                            return series(raw, rows, step, question)
-                        except ValueError as exc:
-                            if attempt:
-                                raise
-                            prompt[0]["content"] += "\n수정 사항 " + str(exc)
-                finally:
-                    metrics["rag_ms"] = round((time.monotonic() - before) * 1000)
-
+            writer = Writer(
+                question,
+                intent,
+                lambda prompt, budget: generate(prompt, model, budget),
+                metrics,
+                advise,
+                request,
+                sector_report,
+                phase,
+                publish_evidence if on_update else None,
+            )
             frames = {}
-
-            def synthesize(plan_steps, data, plan, notes, *, facts=None):
-                before = time.monotonic()
-                try:
-                    if sector_report:
-                        details, meta = [], {}
-                        if data[1]:
-                            details, meta = live_sector.interpret(
-                                question, plan_steps, data, write_response, table
-                            )
-                        # Individual dated titles stay next to their citations. The overall
-                        # conclusion uses only measured coverage and literal shared phrases.
-                        evidence = "\n".join([facts, *[b["recap"] for b in details if b.get("recap")]])
-                        try:
-                            if plan_steps[0].get("names") and details:
-                                # The source of record binds each issuer to its industry and sample counts.
-                                # The model selects the supporting passages, never reassigns numeric facts.
-                                digest = facts
-                            else:
-                                digest = grounded_text(
-                                    question,
-                                    evidence,
-                                    "기업별 최신 제목은 예시입니다. 자료별 시점이 다를 수 있습니다."
-                                    if details
-                                    else "",
-                                    write_response,
-                                )
-                            details.insert(
-                                0, dict(kind="text", title="기업별 보고서", value=digest, recap=facts)
-                            )
-                            meta["written"] = True
-                        except ValueError as exc:
-                            meta["written"] = False
-                            meta["warning"] = " / ".join(
-                                filter(None, [meta.get("warning"), "보고서 문장 보류 · " + str(exc)])
-                            )
-                        meta["calls"] = metrics["rag_calls"]
-                        return details, meta
-                    return live_synthesis.render(
-                        request,
-                        plan_steps,
-                        data,
-                        plan,
-                        notes,
-                        write_response,
-                        table,
-                        on_evidence=publish_evidence if on_update else None,
-                        on_phase=phase,
-                    )
-                finally:
-                    metrics["rag_ms"] = round((time.monotonic() - before) * 1000)
-
             result["responseMode"] = "synthesis" if request else "steps"
             options = request.search_options(steps) if request else {}
             if sector_report:
@@ -708,13 +626,13 @@ def respond(
                 steps,
                 reader,
                 previous,
-                summarize,
+                writer.summarize,
                 notify,
-                select_values,
+                value_selector(question, writer.generate, metrics),
                 verify_scope=True,
                 frames=frames,
                 advice=advise,
-                synthesis=synthesize if request else None,
+                synthesis=writer.synthesize if request else None,
                 search_options=options,
                 on_update=on_update,
                 question=question,
@@ -785,7 +703,7 @@ def progress_channel(ctx):
 async def ask_ktl_alpha(
     question: str,
     ctx: Context,
-    model: Literal["base"] = "base",
+    model: Literal["base", "grpo"] = "base",
     context: str = "",
     compare_term: str = "",
     history: list[dict[str, str]] | None = None,
@@ -793,31 +711,42 @@ async def ask_ktl_alpha(
 ) -> dict:
     """질문에 맞춰 조회, 연산, 근거 요약을 순서대로 실행."""
     if history and (
-        len(history) > 6
+        len(history) > EXECUTION["history_turns"]
         or any(
             set(t) - {"user", "assistant", "clarification", "refined", "reportKey", "recapKey", "reset"}
             or not t.get("user", "").strip()
             or any(t[key] != "yes" for key in ("clarification", "refined", "reset") if key in t)
-            or any(not re.fullmatch(r"[a-zA-Z0-9_-]{32}", t[k]) for k in ("reportKey", "recapKey") if k in t)
+            or any(
+                not re.fullmatch(r"[a-zA-Z0-9_-]{32}", t[k]) for k in ("reportKey", "recapKey") if k in t
+            )
             or ("clarification" in t and not t.get("assistant", "").strip())
-            or len(t["user"]) > 4000
-            or len(t.get("assistant", "")) > 1200
+            or len(t["user"]) > EXECUTION["max_question_chars"]
+            or len(t.get("assistant", "")) > EXECUTION["history_reply_chars"]
             for t in history
         )
     ):
         raise ValueError("대화 기록의 길이와 사용자·답변 항목을 확인하세요.")
     start, update = progress_channel(ctx)
     return await asyncio.to_thread(
-        respond, question, model, context, None, start, compare_term, history, reference, on_update=update
+        respond,
+        question,
+        model,
+        context,
+        None,
+        start,
+        compare_term,
+        history,
+        reference,
+        on_update=update,
     )
 
 
 @mcp.tool()
-async def read_result_table(context: str) -> dict:
+async def read_result_table(context: str, model: Literal["base", "grpo"] = "base") -> dict:
     """Load a cached table for export. Never execute a new search."""
-    from live_engine import table
+    from serving.engine import table
 
-    saved = REPORTS.get(("local", "base"), context)
+    saved = REPORTS.get(("local", model), context) if model in resident.ACTIVE else None
     if not saved or saved["tool"] == "recap":
         return {"expired": True}
     return table("", saved["output"]["rows"], preview=None)
@@ -825,76 +754,14 @@ async def read_result_table(context: str) -> dict:
 
 @mcp.tool()
 async def analyze_records(
-    plan_json: str, ctx: Context, context: str = "", model: Literal["base"] = "base"
+    plan_json: str, ctx: Context, context: str = "", model: Literal["base", "grpo"] = "base"
 ) -> dict:
     """분석 · 단계별 연산 실행
     JSON 계획의 조회·조인·필터·순위·통계·기간 비교를 실행합니다. SQL은 받지 않습니다."""
-    if len(plan_json) > 12000:
-        raise ValueError("계획 길이를 확인하세요.")
     start, update = progress_channel(ctx)
     return await asyncio.to_thread(
         respond, "선행 결과를 요약해 주세요.", model, context, decode(plan_json), start, on_update=update
     )
-
-
-@mcp.tool()
-async def search_similar(
-    term: str, domain: Literal["company", "patent", "paper", "news"] = "company", limit: int = 5
-) -> dict:
-    """유사도 · 의미 유사도 검색
-    BGE-M3로 기업 사업·제품 또는 문서 후보의 의미 유사도를 계산합니다."""
-    return await asyncio.to_thread(respond, "", steps=[dict(op="similar", domain=domain, term=term, k=limit)])
-
-
-@mcp.tool()
-async def company_filings(names: list[str], year_from: int, year_to: int) -> dict:
-    """특허 · 기업별 특허 추이
-    기업명 또는 종목코드로 연도별 출원 건수와 전년 대비 증감을 계산합니다."""
-    return await asyncio.to_thread(
-        respond,
-        "",
-        steps=[
-            dict(op="companies", names=names),
-            {"op": "filings", "from": 1, "years": [year_from, year_to]},
-            {"op": "compare", "from": 2},
-        ],
-    )
-
-
-@mcp.tool()
-async def extract_news_values(
-    term: str,
-    measure: Literal["level", "change", "rate", "point"] = "level",
-    year_from: int | None = None,
-    year_to: int | None = None,
-) -> dict:
-    """뉴스 · 기사 속 지표 추이
-    검색어 주변 수치와 관측 기간을 찾아 비교 기준이 같은 값을 기사 원문과 함께 표시합니다."""
-    step = dict(op="news_values", term=term, measure=measure)
-    if year_from is not None or year_to is not None:
-        if year_from is None or year_to is None:
-            raise ValueError("관측 기간의 시작 연도와 종료 연도를 모두 입력하세요.")
-        step["years"] = [year_from, year_to]
-    return await asyncio.to_thread(respond, term, steps=[step])
-
-
-@mcp.tool()
-async def news_series(
-    term: str,
-    year_from: int,
-    year_to: int,
-    by: Literal["year", "month"] = "month",
-    month_from: int | None = None,
-    month_to: int | None = None,
-) -> dict:
-    """뉴스 · 기사 건수 추이
-    제목에서 검색어가 확인된 기사를 월별 또는 연도별로 집계하고 증감률을 계산합니다."""
-    source = dict(op="news_counts", term=term, by=by, years=[year_from, year_to])
-    if month_from is not None or month_to is not None:
-        if year_from != year_to or by != "month" or month_from is None or month_to is None:
-            raise ValueError("월 범위는 같은 해에 시작월과 종료월을 함께 지정하세요.")
-        source["months"] = [month_from, month_to]
-    return await asyncio.to_thread(respond, "", steps=[source, {"op": "compare", "from": 1}])
 
 
 register(mcp, respond)

@@ -137,6 +137,8 @@ def train(args, contract):
     model, tokenizer, trainable = initialize(contract, ready["max_length"])
     train_set, val_set = Data("train"), Data("val")
     steps = math.ceil(len(train_set) / options["gradient_accumulation"]) * options["epochs"]
+    # Older SFT training.json files predate the configurable trainer schedule.
+    warmup = max(options.get("min_warmup_steps", 5), round(steps * options.get("warmup_ratio", 0.05)))
     trainer = Trainer(
         model=model,
         args=TrainingArguments(
@@ -149,16 +151,16 @@ def train(args, contract):
             seed=options["seed"],
             bf16=True,
             optim="adamw_8bit",
-            warmup_steps=min(steps, max(5, round(steps * 0.05))),
-            lr_scheduler_type="cosine",
-            weight_decay=0.01,
-            max_grad_norm=1.0,
-            logging_steps=5,
+            warmup_steps=min(steps, warmup),
+            lr_scheduler_type=options.get("lr_scheduler_type", "cosine"),
+            weight_decay=options.get("weight_decay", 0.01),
+            max_grad_norm=options.get("max_grad_norm", 1.0),
+            logging_steps=options.get("logging_steps", 5),
             logging_first_step=True,
             disable_tqdm=True,
             save_strategy="steps",
-            save_steps=50,
-            save_total_limit=1,
+            save_steps=options.get("save_steps", 50),
+            save_total_limit=options.get("save_total_limit", 1),
             eval_strategy="no",
             remove_unused_columns=False,
             report_to=[],

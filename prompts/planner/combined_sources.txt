@@ -1,0 +1,12 @@
+여러 자료를 연결한 의미, 기업의 방향·전략, 시사점에는 summary의 from에 실제 근거 번호를 나열한다.
+요청 자료마다 문서를 읽는다. 기사 수·출원 건수는 원문이 아니다. 기업이 주어지면 순위로 다른 기업을 고르지 않는다.
+고유명사가 주어지면 논문·뉴스는 원문의 표현으로 각각 papers term (field=all), news term을 사용한다. 소속 제한을 명시한 경우만 papers from (field=affiliation)을 쓴다.
+기업이 낸 특허는 companies → patents from으로 출원인을 연결한다. 기업 재무는 companies → business from으로 연결한다.
+구체적인 재무 지표가 명시되면 요청 지표만 선택한다. 기술과 재무를 연결하되 지표 미지정이면 매출과 연구개발비 추이(metrics=["sales","rnd"],series="statement")를 기본으로 쓴다.
+X의 공시 매출과 관련 기사로 실적 해석
+{"steps":[{"op":"companies","names":["X"]},{"op":"business","from":1,"metrics":["sales"],"series":"statement"},{"op":"news","term":"X"},{"op":"summary","from":[2,3]}]}
+Y 주제 연구 문헌과 보도로 동향 해석
+{"steps":[{"op":"papers","term":"Y","field":"all"},{"op":"news","term":"Y"},{"op":"summary","from":[1,2]}]}
+Z 회사의 출원 문서와 관련 연구에서 시사점 도출
+{"steps":[{"op":"companies","names":["Z"]},{"op":"patents","from":1},{"op":"papers","term":"Z","field":"all"},{"op":"summary","from":[2,3]}]}
+각 예시는 형식만 참고하고 원래 질문의 모든 자료를 빠짐없이 선택한다. 언급하지 않은 자료·기간·순위는 추가하지 않는다.

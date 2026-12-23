@@ -1,16 +1,19 @@
 """Only verified result rows can supply metadata for conversational follow-ups."""
 
 import json
-from pathlib import Path
-import sys
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "sources"), str(ROOT / "remote")]
-from live_engine import table
-from live_planner import propose
-from live_reference import validate_reference, field_step, show_fields, schema, cited_table, paper_citations
-from local_data import check
+from serving.engine import table
+from serving.planner import propose
+from serving.reference import (
+    cited_table,
+    field_step,
+    paper_citations,
+    schema,
+    show_fields,
+    validate_reference,
+)
+from tools.store import check
 
 
 class ReferenceTests(unittest.TestCase):
@@ -19,7 +22,11 @@ class ReferenceTests(unittest.TestCase):
             dict(cn="C1", title="색인 첫째", affiliation="", citations=0, year=2024),
             dict(cn="C2", title="제외한 문서", affiliation="이전 기관", citations=77, year=2024),
             dict(
-                cn="C3", title="색인 셋째", affiliation="['소속 A','소속 A','소속 B']", citations=5, year=2023
+                cn="C3",
+                title="색인 셋째",
+                affiliation="['소속 A','소속 A','소속 B']",
+                citations=5,
+                year=2023,
             ),
         ]
         self.before = dict(
@@ -31,7 +38,8 @@ class ReferenceTests(unittest.TestCase):
 
     def test_citation_order_not_result_order_and_no_fabricated_author(self):
         paper_citations(
-            {"blocks": [table("근거", [dict(cn="C3", excerpt="a"), dict(cn="C1", excerpt="b")])]}, self.before
+            {"blocks": [table("근거", [dict(cn="C3", excerpt="a"), dict(cn="C1", excerpt="b")])]},
+            self.before,
         )
         ref = {**self.ref, "cited": ["C2"]}
         m = {}
@@ -88,9 +96,13 @@ class ReferenceTests(unittest.TestCase):
         for q in ("두 번째 소속은?", "2번 논문 소속은?"):
             with self.assertRaises(ValueError):
                 field_step(self.fields, self.view, q)
-            self.assertEqual(field_step(dict(self.fields, positions=[2]), self.view, q)["positions"], [2])
+            self.assertEqual(
+                field_step(dict(self.fields, positions=[2]), self.view, q)["positions"], [2]
+            )
         count = field_step(dict(self.fields, fields=["count"]), self.view, "몇 편인데?")
-        self.assertIn("2편", show_fields(count, self.before, self.ref, None, table, {})["blocks"][0]["value"])
+        self.assertIn(
+            "2편", show_fields(count, self.before, self.ref, None, table, {})["blocks"][0]["value"]
+        )
 
     def test_router_can_choose_a_digest_but_cannot_override_missing_or_filtered_data(self):
         def model(messages, _):
@@ -99,7 +111,13 @@ class ReferenceTests(unittest.TestCase):
             return '{"route":"digest"}'
 
         steps = propose(
-            "이 중 눈여겨볼 대목이 뭐야?", {}, None, "", model, {"router_calls": 0}, candidate=self.before
+            "이 중 눈여겨볼 대목이 뭐야?",
+            {},
+            None,
+            "",
+            model,
+            {"router_calls": 0},
+            candidate=self.before,
         )[0]
         self.assertEqual(steps, [dict(op="digest")])
 
@@ -108,7 +126,13 @@ class ReferenceTests(unittest.TestCase):
             return '{"route":"report"}'
 
         steps = propose(
-            "이걸 보고용 문서로 작성해줘", {}, None, "", as_report, {"router_calls": 0}, candidate=self.before
+            "이걸 보고용 문서로 작성해줘",
+            {},
+            None,
+            "",
+            as_report,
+            {"router_calls": 0},
+            candidate=self.before,
         )[0]
         self.assertEqual(steps, [dict(op="report")])
         with self.assertRaises(ValueError):
@@ -128,7 +152,13 @@ class ReferenceTests(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 propose(
-                    q, {}, None, "", lambda *_: '{"route":"digest"}', {"router_calls": 0}, candidate=candidate
+                    q,
+                    {},
+                    None,
+                    "",
+                    lambda *_: '{"route":"digest"}',
+                    {"router_calls": 0},
+                    candidate=candidate,
                 )
 
     def test_model_receives_only_schema_unless_explicitly_selected(self):
@@ -150,7 +180,9 @@ class ReferenceTests(unittest.TestCase):
         )[0][0]
         self.assertEqual(step["scope"], "cited")
         with self.assertRaises(ValueError):
-            propose("어디에서 썼지?", {}, None, "", lambda *_: json.dumps(self.fields), {"router_calls": 0})
+            propose(
+                "어디에서 썼지?", {}, None, "", lambda *_: json.dumps(self.fields), {"router_calls": 0}
+            )
         with self.assertRaises(ValueError):
             propose(
                 "그중 가장 높은 피인용 수",

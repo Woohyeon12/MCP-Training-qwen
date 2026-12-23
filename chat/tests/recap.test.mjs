@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chatDialogue, recentHistory} from '../web/dialogue.mjs';
+import {chatDialogue, recentHistory} from '../../web/dialogue.mjs';
 import {respond} from '../bridge/workflows.mjs';
-import {report} from '../web/export.mjs';
+import {report} from '../../web/export.mjs';
 
 const reportKey='t'.repeat(32),recapKey='r'.repeat(32);
 const reply={model:'base',state:'partial',note:'소속 미확인 1곳',reportKey,recapKey,

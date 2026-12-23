@@ -1,8 +1,9 @@
 """Content-based replay signatures. The same plan can run on live or frozen sources."""
 
-from core.operations import calculate
-from core.schema import COMPUTE
-from settings import fingerprint
+from core.executor import dispatch, remap
+from core.schema import validate
+from settings import EXECUTION, fingerprint
+from tools.config import TOOLS
 
 
 def normalized(s):
@@ -17,47 +18,24 @@ def normalized(s):
     if op == "news_counts":
         v.setdefault("by", "month")
     if op in ("similar", "rank"):
-        v.setdefault("k", 5)
+        v.setdefault("k", EXECUTION["default_k"])
     if op == "rank":
         v.setdefault("order", "desc")
     if op == "join":
         v.setdefault("how", "inner")
     if op in ("news", "papers", "patents") and "top_cited" not in v:
-        v.setdefault("limit", 10)
+        v.setdefault("limit", TOOLS["default_limit"])
     if op == "companies" and "names" in v:
         v["names"] = sorted(v["names"])
     return v
 
 
-def parent_ids(step):
-    deps = step.get("from", [])
-    return (deps if type(deps) is list else [deps]) + ([step["right"]] if "right" in step else [])
-
-
 def execute_one(step, tables, keys, sources):
     """Run a ready node against observed parents, keeping the original step numbers."""
-    s = normalized(step)
-    op = s["op"]
-    parents = parent_ids(s)
-    payload = dict(s)
-    for key in ("from", "right"):
-        if key not in s:
-            continue
-        v = s[key]
-        payload[key] = [keys[n] for n in v] if isinstance(v, list) else keys[v]
-    signature = fingerprint(payload)
-    if op in COMPUTE:
-        rows = calculate(s, tables[s["from"]], tables.get(s.get("right")))
-    elif op in ("answer", "clarify"):
-        rows = [{"route": op}]
-    elif op == "summary":
-        if not parents or any(not tables[n] for n in parents):
-            raise ValueError("No summary evidence")
-        rows = [row for n in parents for row in tables[n]]
-    else:
-        rows = sources(signature, s, [tables[x] for x in parents])
-    if len(rows) > 2000:
-        raise ValueError("Oversize training table")
+    signature = fingerprint(remap(normalized(step), keys))
+    rows = dispatch(step, tables, lambda bound, inputs: sources(signature, bound, inputs))
+    if len(rows) > EXECUTION["max_rows"]:
+        raise ValueError("Oversize replay table")
     return signature, rows
 
 
@@ -68,7 +46,7 @@ def execute(plan, sources):
     tables = {}
     keys = {}
     records = []
-    for idx, step in enumerate(plan, 1):
+    for idx, step in enumerate(validate({"steps": plan}), 1):
         signature, rows = execute_one(step, tables, keys, sources)
         keys[idx] = signature
         tables[idx] = rows

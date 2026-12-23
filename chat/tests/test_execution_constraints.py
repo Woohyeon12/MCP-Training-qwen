@@ -1,26 +1,22 @@
 """Regression checks with unrelated subjects, values and dates. No external model calls."""
 
 import json
-from pathlib import Path
-import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "remote"))
-
-from live_constraints import absolute_turn, bind_arguments, check_requirements
-from live_evidence import (
-    supporting_documents,
-    focus_evidence,
-    summarize,
+from core.executor import dispatch
+from serving.citations import (
     compare_facts,
     contrast_topics,
+    focus_evidence,
     proposals,
+    summarize,
+    supporting_documents,
 )
-from live_research import conjunctive_terms
-from live_runtime import dispatch
-from live_scope import Intent, rank_size
-from live_values import point_reports
-from live_verify import record_issues
+from serving.constraints import absolute_turn, bind_arguments, check_requirements
+from serving.indicators import point_reports
+from serving.research import conjunctive_terms
+from serving.scope import Intent, rank_size
+from serving.verify import record_issues
 
 
 class ExecutionConstraints(unittest.TestCase):
@@ -29,7 +25,9 @@ class ExecutionConstraints(unittest.TestCase):
         req = Intent("제목에 철도가 들어가고 화물은 빠진 뉴스")
         step = bind_arguments(req, query, None)["steps"][0]
         self.assertEqual((step["term"], step["exclude"]), ("철도", ["화물"]))
-        self.assertEqual(conjunctive_terms("해상 운송 관련 자료를 비교해 줘", "해상 운송"), ["해상", "운송"])
+        self.assertEqual(
+            conjunctive_terms("해상 운송 관련 자료를 비교해 줘", "해상 운송"), ["해상", "운송"]
+        )
         self.assertEqual(conjunctive_terms("‘해상 운송’ 특허만 요약", "해상 운송"), [])
         self.assertEqual(conjunctive_terms("제목에 해상 운송 포함", "해상 운송"), [])
 
@@ -68,7 +66,8 @@ class ExecutionConstraints(unittest.TestCase):
         intent = Intent("봄철 기온 관련 최신 기사 두 건")
         with self.assertRaisesRegex(ValueError, "순위"):
             check_requirements(
-                intent, [{"op": "news_counts"}, {"op": "rank", "key": "count"}, {"op": "news", "from": 2}]
+                intent,
+                [{"op": "news_counts"}, {"op": "rank", "key": "count"}, {"op": "news", "from": 2}],
             )
         check_requirements(intent, [{"op": "news", "term": "봄철 기온", "limit": 2}])
 
@@ -126,7 +125,9 @@ class ExecutionConstraints(unittest.TestCase):
             {"title": "설비 시험", "text": "시험에서 8 밀리 초 지연이 나타났다."},
             {"title": "설비 시험", "text": "8월에 지연이 나타났다."},
         ]
-        self.assertEqual(supporting_documents("설비 시험에서 8밀리초 지연이 나타났다.", records), records[:1])
+        self.assertEqual(
+            supporting_documents("설비 시험에서 8밀리초 지연이 나타났다.", records), records[:1]
+        )
         item = {"text": "8월 " + "실험에 앞서 준비했다. " * 19 + "8 밀리초 지연이 나타났다."}
         focus_evidence("8밀리초 지연이 나타났다.", [item])
         self.assertIn("8 밀리초", item["cited_excerpt"])
@@ -136,7 +137,9 @@ class ExecutionConstraints(unittest.TestCase):
         self.assertEqual(
             supporting_documents("운송량은 13% 증가했으며 대체항로를 시험했다.", support), support[1:]
         )
-        self.assertEqual(supporting_documents("운송량은 7% 증가했으며 대체항로를 시험했다.", support), [])
+        self.assertEqual(
+            supporting_documents("운송량은 7% 증가했으며 대체항로를 시험했다.", support), []
+        )
         self.assertTrue(point_reports("지표가 드러난 기사 일자와 수치를 제시"))
         self.assertFalse(point_reports("월별 추이와 기사 일자"))
 
@@ -157,7 +160,8 @@ class ExecutionConstraints(unittest.TestCase):
                 dict(
                     uid=title,
                     title=title,
-                    body=title + " 측정 결과를 공개했다. 현장 조사에 참여한 연구진이 추가 자료를 제공했다.",
+                    body=title
+                    + " 측정 결과를 공개했다. 현장 조사에 참여한 연구진이 추가 자료를 제공했다.",
                 )
                 for title in titles
             ]
@@ -213,7 +217,9 @@ class ExecutionConstraints(unittest.TestCase):
         facts = {"g1": "해수면 변동을 분석했다.", "g2": "유량 변화를 시험했다."}
 
         def compare(left, right):
-            return contrast_topics("자료 비교", facts, docs, lambda *a: json.dumps(dict(s1=left, s2=right)))
+            return contrast_topics(
+                "자료 비교", facts, docs, lambda *a: json.dumps(dict(s1=left, s2=right))
+            )
 
         self.assertIn("「해수면 변동」 [1]", compare("해수면 변동", "유량 변화")["value"])
         self.assertIsNone(compare("유량 변화", "해수면 변동"))
@@ -221,7 +227,9 @@ class ExecutionConstraints(unittest.TestCase):
 
     def test_proposals_require_distinct_slots_and_source_matches(self):
         source = [dict(group="관측", id=7, title="해수면", text="해수면 변동 조사와 수온 측정")]
-        replies = iter([{}, {"idea_2": "수온 측정 장치를 연구할까?", "idea_1": "해수면 변동을 추적할까?"}])
+        replies = iter(
+            [{}, {"idea_2": "수온 측정 장치를 연구할까?", "idea_1": "해수면 변동을 추적할까?"}]
+        )
 
         def write(prompt, budget):
             self.assertEqual(len(json.loads(prompt[1]["content"])["output"]), 2)
@@ -229,7 +237,11 @@ class ExecutionConstraints(unittest.TestCase):
 
         output = proposals("두 가지", 2, [], source, write)
         self.assertEqual(output[0]["value"].count("[7]"), 2)
-        for second in ("해수면 변동을 추적할까?", "대기 오염을 확인할까?", "수온 120도 상승을 확인할까?"):
+        for second in (
+            "해수면 변동을 추적할까?",
+            "대기 오염을 확인할까?",
+            "수온 120도 상승을 확인할까?",
+        ):
             with self.assertRaises(ValueError):
                 proposals(
                     "두 가지",

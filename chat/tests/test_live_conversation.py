@@ -1,15 +1,11 @@
 """Memory is a read of the selected chat. It must not change the data plan."""
 
 import json
-import sys
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "sources"), str(ROOT / "remote")]
-from live_engine import run
-from live_planner import check, conversation_messages, propose, recalled_text, refined_request
-from live_scope import document_total
+from serving.engine import run
+from serving.planner import check, conversation_messages, propose, recalled_text, refined_request
+from serving.scope import document_total
 
 
 class Conversation(unittest.TestCase):
@@ -36,7 +32,10 @@ class Conversation(unittest.TestCase):
                     asof="test",
                 )
 
-            for order in (searches + totals, [searches[0], totals[0], searches[1], {**totals[1], "from": 3}]):
+            for order in (
+                searches + totals,
+                [searches[0], totals[0], searches[1], {**totals[1], "from": 3}],
+            ):
                 answer, out = run(check(question, dict(steps=order), {}), read, verify_scope=True)
                 self.assertEqual(answer["state"], "complete", answer["note"])
                 self.assertEqual(len(answer["trace"]), 2)
@@ -106,7 +105,8 @@ class Conversation(unittest.TestCase):
         clock = {"router_calls": 0}
         self.assertEqual(refined_request("업종", self.history, None, clock), "업종")
         self.assertEqual(
-            refined_request("원자재 관련 뉴스 발췌해줘", history, None, clock), "원자재 관련 뉴스 발췌해줘"
+            refined_request("원자재 관련 뉴스 발췌해줘", history, None, clock),
+            "원자재 관련 뉴스 발췌해줘",
         )
         self.assertEqual(refined_request("새 질문", history, lambda p, n: "0", clock), "새 질문")
         self.assertEqual(refined_request("다른 일", history, lambda p, n: "1이 아님", clock), "다른 일")
@@ -134,7 +134,9 @@ class Conversation(unittest.TestCase):
             self.assertIsNone(document_total(q))
         first = {"op": "papers", "term": "연구소", "field": "all"}
         with self.assertRaises(ValueError):
-            check("연구소 논문수", {"steps": [first, {"op": "summary", "from": 1, "target": "papers"}]}, {})
+            check(
+                "연구소 논문수", {"steps": [first, {"op": "summary", "from": 1, "target": "papers"}]}, {}
+            )
         with self.assertRaises(ValueError):
             check(
                 "연구소 논문수",

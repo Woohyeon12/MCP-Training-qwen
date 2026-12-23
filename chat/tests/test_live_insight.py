@@ -1,17 +1,22 @@
 """Follow-up interpretation must remain bound to the most recent verified answer."""
 
 import json
-import sys
 import unittest
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "remote"))
-from live_insight import capture, financial_digest, interpret, report_sections, report_title
-from live_evidence import recover_groups
-from live_reference import validate_reference
-from live_results import remember
-from live_insight import cited_analysis, title_source, explain_position
-from report_cache import REPORTS
+from serving.cache import REPORTS
+from serving.citations import recover_groups
+from serving.insight import (
+    capture,
+    cited_analysis,
+    explain_position,
+    financial_digest,
+    interpret,
+    report_sections,
+    report_title,
+    title_source,
+)
+from serving.memory import remember
+from serving.reference import validate_reference
 
 
 class InsightTests(unittest.TestCase):
@@ -71,7 +76,8 @@ class InsightTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_reference(dict(action="report", key=ref["key"]))
         tables = [
-            dict(kind="table", subject="서해", documentSource=k, rows=[["a"]]) for k in ("news", "papers")
+            dict(kind="table", subject="서해", documentSource=k, rows=[["a"]])
+            for k in ("news", "papers")
         ]
         self.assertEqual(report_title(tables), "서해 뉴스·논문 보고서")
         source = [
@@ -113,7 +119,9 @@ class InsightTests(unittest.TestCase):
                 self.assertIn("하역 대기 시간", docs[0]["text"])
                 self.assertEqual(docs[-1]["domain"], domain)
                 self.assertNotIn("전송 대상이 아님", str(prompt))
-                return json.dumps({"points": [dict(text="조석 변화에 따라 운송 일정이 달라졌다.", refs=[1])]})
+                return json.dumps(
+                    {"points": [dict(text="조석 변화에 따라 운송 일정이 달라졌다.", refs=[1])]}
+                )
 
             for source in (dict(basis=data, summary="전송 대상이 아님"), dict(rows=rows)):
                 blocks, total, used = interpret("내용 요약", source, model, digest=True)
@@ -121,7 +129,9 @@ class InsightTests(unittest.TestCase):
                 self.assertIn("운송 일정", blocks[0]["value"])
                 self.assertTrue(blocks[1]["citations"])
             with self.assertRaises(ValueError):
-                interpret("요약", dict(rows=[{id_key: "empty", "title": "본문 없음"}]), model, digest=True)
+                interpret(
+                    "요약", dict(rows=[{id_key: "empty", "title": "본문 없음"}]), model, digest=True
+                )
 
     def test_digest_matches_financial_table_without_raw_units(self):
         row = {"year": 2022, "sales": 123, "raw_sales": 5345}
@@ -147,7 +157,9 @@ class InsightTests(unittest.TestCase):
         ]
 
         def model(*_):
-            return json.dumps(dict(points=[dict(text="운송 일정과 냉동설비 온도조절을 다룬다.", refs=[1])]))
+            return json.dumps(
+                dict(points=[dict(text="운송 일정과 냉동설비 온도조절을 다룬다.", refs=[1])])
+            )
 
         with self.assertRaises(ValueError):
             interpret("내용 요약", dict(basis=basis), model, digest=True)
@@ -214,7 +226,9 @@ class InsightTests(unittest.TestCase):
                     )
                 )
             self.assertEqual(payload["evidence"][0]["id"], 2)
-            return json.dumps(dict(points=[dict(text="Newton 반복법으로 비선형 방정식을 풀었다.", refs=[2])]))
+            return json.dumps(
+                dict(points=[dict(text="Newton 반복법으로 비선형 방정식을 풀었다.", refs=[2])])
+            )
 
         blocks, _, _ = interpret("요약", dict(basis=basis), model, digest=True)
         self.assertIn("Newton", blocks[0]["value"])
@@ -239,7 +253,11 @@ class InsightTests(unittest.TestCase):
         basis = [
             dict(id=1, group="기사", title="항만 조사", date="", text="항만 물동량을 조사했다."),
             dict(
-                id=2, group="논문", title="철도 수요", date="", text="철도 수요에 따른 운행 빈도를 비교했다."
+                id=2,
+                group="논문",
+                title="철도 수요",
+                date="",
+                text="철도 수요에 따른 운행 빈도를 비교했다.",
             ),
         ]
         first = dict(text="항만 물동량을 먼저 확인해야 한다.", refs=[1])
@@ -314,7 +332,10 @@ class InsightTests(unittest.TestCase):
             return json.dumps(
                 dict(
                     points=[
-                        dict(text="항만 물동량과 철도 수요를 같은 기간으로 맞춰 검토할 수 있다.", refs=[1, 2])
+                        dict(
+                            text="항만 물동량과 철도 수요를 같은 기간으로 맞춰 검토할 수 있다.",
+                            refs=[1, 2],
+                        )
                     ]
                 )
             )
@@ -363,7 +384,10 @@ class InsightTests(unittest.TestCase):
         self.assertIn("2015", data[1]["text"])
 
     def test_replay_scope_and_types(self):
-        for ref in (dict(key="a" * 32, action="digest"), dict(key="a" * 32, analysisBack=1, action="other")):
+        for ref in (
+            dict(key="a" * 32, action="digest"),
+            dict(key="a" * 32, analysisBack=1, action="other"),
+        ):
             with self.assertRaises(ValueError):
                 validate_reference(ref)
         for back in (-1, 7, True, None, "1"):

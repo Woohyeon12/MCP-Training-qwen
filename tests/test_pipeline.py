@@ -8,11 +8,12 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from core.trajectory import teacher
+from evaluation.metrics import gate
 from generation.build import build, patterns
 from generation.dataset import cases, freeze
 from settings import CONFIG, read
 from training.dataset import export
-from training.scoring import gate, probe, select
+from training.reward import probe, select
 
 
 def chat(question):

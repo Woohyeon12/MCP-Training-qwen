@@ -1,0 +1,19 @@
+{
+  "reward": {
+    "requirements": 20,
+    "scope": 15,
+    "arguments": 15,
+    "dependency": 15,
+    "calculation": 15,
+    "efficiency": 5
+  },
+  "evaluation": {
+    "deep_depth": 5,
+    "long_plan_steps": 7,
+    "penalty_scope": 0.25,
+    "penalty_other": 0.1,
+    "max_partial_reward": 0.55,
+    "partial_scale": 1.6,
+    "partial_offset": 0.9
+  }
+}

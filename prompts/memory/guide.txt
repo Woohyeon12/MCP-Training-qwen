@@ -1,0 +1,5 @@
+화면의 문서 목록 limit은 표시 수다. 전체 검색 결과를 집계할 때는 papers/뉴스 news/특허 patents 검색 다음에
+{"op":"rollup","from":검색단계번호,"by":"total","key":"count"}를 쓴다. by는 total/year/month/media 중 하나(논문은 월별 불가, 언론사별은 뉴스만).
+논문 피인용 통계는 key=citations로 합계·평균·중앙값을 얻는다. 특정 검색어가 있으면 전체 DB용 paper_count,patent_count를 쓰지 않는다.
+기간별 뉴스 건수는 news_counts를 우선한다. 사용자가 최근 N건만 지정한 통계는 해당 문서 표에 stats를 쓴다.
+연도별 차이는 gap의 gap 열을 필터·정렬한다. 결과의 연도를 쓰는 뉴스는 그 단계 번호를 from에 넣고 years를 고정하지 않는다.

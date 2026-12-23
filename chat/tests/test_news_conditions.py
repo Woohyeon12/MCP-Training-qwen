@@ -1,18 +1,14 @@
 """Exercise compound searches without the model, network, or production data."""
 
-import sys
-import unittest
-from pathlib import Path
 import sqlite3
+import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "sources"), str(ROOT / "remote")]
-from local_data import describe_compound_match, news_predicate
-from live_constraints import bind_arguments
-from live_context import TurnContext
-from live_brief import Brief, content_terms
-from live_planner import check
-from live_scope import Intent
+from serving.brief import Brief, content_terms
+from serving.constraints import bind_arguments
+from serving.context import TurnContext
+from serving.planner import check
+from serving.scope import Intent
+from tools.store import describe_compound_match, news_predicate
 
 
 class NewsConditions(unittest.TestCase):
@@ -32,8 +28,12 @@ class NewsConditions(unittest.TestCase):
         )
 
         def find(**kw):
-            clauses, args = news_predicate(["title", "body"], {"term": "가상운송", "also": ["rail"], **kw})
-            return [r[0] for r in db.execute("select rowid from docs where " + " AND ".join(clauses), args)]
+            clauses, args = news_predicate(
+                ["title", "body"], {"term": "가상운송", "also": ["rail"], **kw}
+            )
+            return [
+                r[0] for r in db.execute("select rowid from docs where " + " AND ".join(clauses), args)
+            ]
 
         self.assertEqual(find(), [3, 5])
         self.assertEqual(find(logic="or"), [1, 2, 3, 4, 5])
@@ -50,7 +50,9 @@ class NewsConditions(unittest.TestCase):
         self.assertLessEqual(len(row["body"]), 1800)
         self.assertEqual(row["basis"], "가상운송(본문) · rail(본문)")
         row = {"title": "가상운송", "body": "다른 분야"}
-        describe_compound_match(row, {"term": "가상운송", "also": ["rail"], "field": "all", "logic": "or"})
+        describe_compound_match(
+            row, {"term": "가상운송", "also": ["rail"], "field": "all", "logic": "or"}
+        )
         self.assertEqual(row["basis"], "가상운송(제목)")
 
     def test_multi_term_news_with_compatible_summary(self):
@@ -62,7 +64,9 @@ class NewsConditions(unittest.TestCase):
             ]
         }
         steps = check(q, bind_arguments(Intent(q), obj, None), {})
-        self.assertEqual(steps[0], dict(op="news", term="가상운송", also=["rail"], logic="and", field="all"))
+        self.assertEqual(
+            steps[0], dict(op="news", term="가상운송", also=["rail"], logic="and", field="all")
+        )
         self.assertEqual(steps[1], {"op": "summary", "from": 1, "target": "articles"})
         obj["steps"][0]["logic"] = "or"
         self.assertEqual(bind_arguments(Intent(q), obj, None)["steps"][0]["logic"], "or")
@@ -89,7 +93,8 @@ class NewsConditions(unittest.TestCase):
         for key in ("also", "exclude"):
             with self.assertRaises(ValueError):
                 ctx.resolve(
-                    dict(route="new", steps=[dict(op="news", term="원예", **{key: ["rail"]})]), "원예 뉴스"
+                    dict(route="new", steps=[dict(op="news", term="원예", **{key: ["rail"]})]),
+                    "원예 뉴스",
                 )
         q = ctx.resolve(
             dict(route="query", turn=1, steps=[dict(op="news", term="원예", also=["rail"])]),

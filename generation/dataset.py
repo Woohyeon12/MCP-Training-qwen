@@ -7,11 +7,14 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from core.replay import execute, parent_ids
+from core.executor import parents as parent_ids
+from core.replay import execute
 from core.schema import validate
 from core.trajectory import instruction, teacher
 from serving.evidence import Evidence, Lookup
-from settings import checksum, fingerprint, write
+from serving.indicators import value_selector
+from serving.model import complete
+from settings import CONFIG, checksum, fingerprint, read, write
 
 PARTS = ("train", "validation", "pool", "unseen", "test")
 
@@ -35,17 +38,22 @@ def depth(steps):
 
 def freeze(question, steps, previous=None):
     """Only read actual source nodes. Store no generated totals or synthetic records."""
-    validate({"steps": steps})
+    steps = validate({"steps": steps})
     evidence = {}
     with Evidence() as reader:
-        lookup = Lookup(reader, previous)
+
+        def generate(messages, budget):
+            opts = read(CONFIG)["serve"]
+            return complete(messages, opts["writer"], budget, opts["port"])
+
+        lookup = Lookup(reader, previous, value_selector(question, generate, {}))
         lookup.q.sector_report = steps[-1].get("target") == "company_report"
         indexes = iter((i, node) for i, node in enumerate(steps, 1) if is_source(node))
 
         def source(signature, normalized, parents):
-            n, step = next(indexes)
-            rows = lookup(n, step, parents)
-            if not rows or lookup.q.warnings:
+            n, _ = next(indexes)
+            rows = lookup(n, normalized, parents)
+            if not rows or lookup.q.warnings or lookup.q.omissions:
                 raise ValueError("Unconfirmed query scope or missing evidence")
             # Keep identifiers and short fields only. Full text stays in SQLite.
             trimmed = [

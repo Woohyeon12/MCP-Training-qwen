@@ -1,17 +1,13 @@
 """Conversation planning contracts, independent of model accuracy or private data."""
 
 import json
-import sys
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "sources"), str(ROOT / "remote")]
-from live_context import TurnContext
-from live_planner import propose
-from live_research import resolve
-from live_insight import explain_position
-from report_cache import REPORTS
+from serving.cache import REPORTS
+from serving.context import TurnContext
+from serving.insight import explain_position
+from serving.planner import propose
+from serving.research import resolve
 
 
 class ContextPlan(unittest.TestCase):
@@ -104,7 +100,9 @@ class ContextPlan(unittest.TestCase):
         steps, _, _ = propose("안녕하세요", {}, None, "", model, metrics, turns=self.context)
         self.assertEqual(steps, [dict(op="answer")])
         self.assertEqual(metrics["router_calls"], 2)
-        self.assertEqual(self.context.choice.describe(), dict(required=False, source="none", turn_offset=0))
+        self.assertEqual(
+            self.context.choice.describe(), dict(required=False, source="none", turn_offset=0)
+        )
 
     def test_chronology_and_rejection_of_cross_topic_terms(self):
         self.assertEqual(self.context.resolve(dict(route="fields", turn=1), "앞서").back, 2)
@@ -119,7 +117,10 @@ class ContextPlan(unittest.TestCase):
         self.context.resolve(obj, "가장 높은 자료")
         self.assertEqual(
             obj["steps"],
-            [dict(op="previous"), {"op": "rank", "key": "citations", "from": 1, "k": 1, "order": "desc"}],
+            [
+                dict(op="previous"),
+                {"op": "rank", "key": "citations", "from": 1, "k": 1, "order": "desc"},
+            ],
         )
 
     def test_explicit_selection_condition_refinement_and_query_change(self):
@@ -133,7 +134,8 @@ class ContextPlan(unittest.TestCase):
         self.assertNotIn("논문", choice.question)
         self.assertFalse(choice.key)
         choice = turns.resolve(
-            dict(route="clarification", back=1, steps=[dict(op="paper_count", years=[2022, 2022])]), "2022년"
+            dict(route="clarification", back=1, steps=[dict(op="paper_count", years=[2022, 2022])]),
+            "2022년",
         )
         self.assertIn("다른 요청", choice.question)
         self.assertIn("2022년", choice.question)
@@ -187,7 +189,9 @@ class ContextPlan(unittest.TestCase):
 
     def test_two_abbreviations_require_independent_registry_evidence(self):
         names = ("제일전기", "제일전자", "AB산업유통", "산지유통")
-        firms = [dict(company=n, code=str(i), sector="전자", business="부품") for i, n in enumerate(names)]
+        firms = [
+            dict(company=n, code=str(i), sector="전자", business="부품") for i, n in enumerate(names)
+        ]
         pairs = [("제전", "제일전기"), ("산유", "불명")]
 
         def check_name(raw, options, others):
@@ -220,7 +224,9 @@ class ContextPlan(unittest.TestCase):
         self.assertEqual(context.choice.source, "none")
         for invalid in (dict(plan, sources=["papers"]), dict(plan, entities=[["제일전자", "제일전자"]])):
             with self.assertRaises(ValueError):
-                propose(q, {}, None, "", lambda *_: json.dumps(invalid), {"router_calls": 0}, turns=context)
+                propose(
+                    q, {}, None, "", lambda *_: json.dumps(invalid), {"router_calls": 0}, turns=context
+                )
 
     def test_document_id_from_model_not_inferred_from_question(self):
         docs = [dict(group="X", date="2020", title="일"), dict(group="X", date="2020", title="이")]

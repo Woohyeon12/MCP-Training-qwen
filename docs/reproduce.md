@@ -15,7 +15,7 @@ $tests = (Get-ChildItem chat/tests -Filter '*.test.mjs').FullName
 node --test $tests
 ```
 
-기준 커밋에서 확인한 결과는 루트 Python 21건, 채팅 Python 203건, Node 31건 통과다. 설치된 의존성을 사용해 검사했다. 새 PC에 설치한 뒤의 GPU 추론이나 원격 연결까지 검증한 결과는 아니다.
+[공통 실행 테스트](../tests/test_sources.py)는 임시 SQLite에서 조회한 표와 고정 근거를 비교한다. [실행 기록 검사](../tests/test_execution.py)는 학습 재개 시 설정 변경과 저장 응답의 재채점을 검사한다. [주기 테스트](../tests/test_cycles.py)는 가상 가중치로 선발과 복구를 확인한다. 실제 GPU 추론과 원격 연결은 별도 환경에서 검증한다.
 
 | 먼저 볼 검사 | 확인하는 조건 |
 | --- | --- |
@@ -82,7 +82,7 @@ print(sequence)
 
 | 수행할 작업 | 실행 환경과 준비물 | 시작점 |
 | --- | --- | --- |
-| 학습 자료 생성과 감사 | 읽기 전용 DB와 동결 분할. 교사 생성 시 승인된 생성 모델 접속점 | [생성 명령](../README.md#생성과-검산), [설정](../config.json), [검산](../generation/dataset.py) |
+| 학습 자료 생성과 감사 | 읽기 전용 DB와 동결 분할. 교사 생성 시 승인된 생성 모델 접속점 | [생성 명령](../README.md#생성과-검산), [설정](../config/training.json), [검산](../generation/dataset.py) |
 | SFT와 GRPO | 별도 학습 환경, CUDA 호환 PyTorch, 기본 모델·토크나이저, 출력 폴더 | [학습 의존성](../training/requirements.txt), [학습 명령](../README.md#학습과-평가) |
 | 표준 입출력 MCP | 루트 MCP 1.x 환경과 모델 서버. 계획 모델과 서술 모델을 설정 | [서버](../serving/server.py), `python pipeline.py serve` |
 | 브라우저 채팅 | PC의 Node·Python·OpenSSH, 읽기 전용 자료, 준비된 원격 추론 워커 | [채팅 실행 안내](../chat/README.md), [서버 의존성](../chat/remote/requirements.txt) |
@@ -101,7 +101,7 @@ print(sequence)
 
 자료 규모도 여러 차례 바뀌었다. 초기 시험은 기업 44곳, 중간 화면은 기업 480곳·특허 34,416건·뉴스 26,337건·논문 26,900편이었다. 대규모 로컬 사본의 한 시점에는 특허 문서 251,853건, 뉴스 231,126건, 논문 263,850편을 표시했다. 기업 명부 4,308곳과 화면의 4,771종목은 집계 단위까지 확인한 뒤 비교해야 한다. 버전이 바뀌면 같은 질문의 건수도 달라질 수 있다.
 
-작업본의 관련 파일은 `snapshot/capture_business.py`, `snapshot/index_business.py`, `sources/build_local.py`, `sources/document_index.py`다. 공개 코드에서 읽기 계약은 [로컬 자료](../chat/sources/local_data.py), [재무와 기술](../chat/sources/business.py), [논문 소속](../chat/sources/affiliations.py), [기사 속 관측값](../chat/sources/news_values.py)으로 확인한다.
+작업본의 관련 파일은 `snapshot/capture_business.py`, `snapshot/index_business.py`, `sources/build_local.py`, `sources/document_index.py`다. 공개 코드에서 읽기 계약은 [로컬 자료](../tools/store.py), [재무와 기술](../tools/business.py), [논문 소속](../tools/affiliations.py), [기사 속 관측값](../tools/news_values.py)으로 확인한다.
 
 ### 브라우저와 접속 위치
 

@@ -1,25 +1,23 @@
 """Offline tests. Invented names, dates and rows only. No GPU or server required."""
 
 import json
-from pathlib import Path
 import sqlite3
-import sys
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "remote"), str(ROOT / "sources")]
-import live_brief
-import live_evidence
-from live_plan import validate
-from live_research import Research, Subject, resolve
-from live_scope import Intent, comparison_windows
-from live_verify import validate_plan, record_issues
-from local_data import paper_matches, period_sample, matching_passage, check
+from core.schema import validate
+from serving import brief as live_brief
+from serving import citations as live_evidence
+from serving.research import Research, Subject, resolve
+from serving.scope import Intent, comparison_windows
+from serving.verify import record_issues, validate_plan
+from tools.store import check, matching_passage, paper_matches, period_sample
 
 
 def model(prompt, budget):
     payload = json.loads(prompt[1]["content"])
-    return json.dumps({k: "풍력 발전기의 내구성을 검사하는 방안을 다뤘습니다." for k in payload["output"]})
+    return json.dumps(
+        {k: "풍력 발전기의 내구성을 검사하는 방안을 다뤘습니다." for k in payload["output"]}
+    )
 
 
 def execute(question, brief, reader, writer=model):
@@ -57,7 +55,9 @@ class Conditions(unittest.TestCase):
         for spelling in ("년", "년도"):
             q = "2015" + spelling + " 기준으로 앞뒤의 풍력 기사 내용 비교"
             self.assertEqual(comparison_windows(q), ((2014, 2014), (2016, 2016)))
-        self.assertEqual(comparison_windows("2011~2012년과 2014~2015년 비교"), ((2011, 2012), (2014, 2015)))
+        self.assertEqual(
+            comparison_windows("2011~2012년과 2014~2015년 비교"), ((2011, 2012), (2014, 2015))
+        )
 
     def test_split_plan_and_year_coverage(self):
         q = "2015년 앞뒤의 풍력 기사 내용 비교"
@@ -188,7 +188,9 @@ class Evidence(unittest.TestCase):
 
     def test_one_abstract_does_not_support_a_representative_trend(self):
         q = "가람과 별빛 논문비교"
-        brief = live_brief.Brief(("papers",), (("가람", "가람"), ("별빛", "별빛")), (), ((),), False, False)
+        brief = live_brief.Brief(
+            ("papers",), (("가람", "가람"), ("별빛", "별빛")), (), ((),), False, False
+        )
 
         def reader(tool, args):
             if tool == "companies":
@@ -218,7 +220,9 @@ class Evidence(unittest.TestCase):
         comparison = next(b for b in r["blocks"] if b["title"].startswith("인용한 문서 사례 비교"))
         self.assertEqual(len(comparison["rows"]), 2)
         self.assertNotIn("고압 회로", str(comparison))
-        self.assertIn("고압 회로", next(b["value"] for b in r["blocks"] if b["title"] == "논문 근거 범위"))
+        self.assertIn(
+            "고압 회로", next(b["value"] for b in r["blocks"] if b["title"] == "논문 근거 범위")
+        )
         self.assertNotIn("표본에서 확인한 내용과 해석", [b["title"] for b in r["blocks"]])
 
     def test_exact_prompt_shape_and_document_binding(self):

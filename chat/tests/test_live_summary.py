@@ -1,19 +1,23 @@
 """Replay planner errors independently of model weights and private query results."""
 
 import json
-from pathlib import Path
 import sqlite3
-import sys
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "remote"), str(ROOT / "sources")]
-from live_engine import run
-from live_plan import decode, validate
-from live_planner import check as check_proposal
-from live_summary import document_messages, document_text, prepare_summary, select_documents, partial_articles
-from live_summary import summarize_documents, summarize_table
-from local_data import Store
+from core.planner import decode
+from core.schema import validate
+from serving.engine import run
+from serving.planner import check as check_proposal
+from serving.summary import (
+    document_messages,
+    document_text,
+    partial_articles,
+    prepare_summary,
+    select_documents,
+    summarize_documents,
+    summarize_table,
+)
+from tools.store import Store
 
 
 def generated(question, *steps):
@@ -48,7 +52,9 @@ class PaperPlans(unittest.TestCase):
             [dict(op="papers", term="소재")],
         )
         self.assertEqual(
-            generated("2015년 소재 논문", dict(op="papers", term="소재", years=[2015, 2015]))[0]["years"],
+            generated("2015년 소재 논문", dict(op="papers", term="소재", years=[2015, 2015]))[0][
+                "years"
+            ],
             [2015, 2015],
         )
         with self.assertRaises(ValueError):
@@ -96,7 +102,9 @@ class PaperPlans(unittest.TestCase):
         """)
 
         def papers(**opts):
-            return {r["cn"]: r["basis"] for r in store("papers", dict(term="샘플연구소", **opts))["rows"]}
+            return {
+                r["cn"]: r["basis"] for r in store("papers", dict(term="샘플연구소", **opts))["rows"]
+            }
 
         self.assertEqual(papers(field="all"), {"A": "저자 소속", "B": "초록", "C": "제목 · 키워드"})
         self.assertEqual(papers(field="all", years=[2010, 2020]), {"B": "초록"})
@@ -170,10 +178,18 @@ class Comparison(unittest.TestCase):
     def test_invalid_comparison_contract(self):
         for invalid in ([1, 1], [0, 2], [True, 2], [1, 3], ["1", 2], [1]):
             with self.assertRaises(ValueError):
-                validate({"steps": self.steps[:2] + [{"op": "summary", "target": "papers", "from": invalid}]})
+                validate(
+                    {"steps": self.steps[:2] + [{"op": "summary", "target": "papers", "from": invalid}]}
+                )
         with self.assertRaises(ValueError):
             validate(
-                {"steps": [self.steps[0], dict(op="news_counts", term="에너지", by="year"), self.steps[-1]]}
+                {
+                    "steps": [
+                        self.steps[0],
+                        dict(op="news_counts", term="에너지", by="year"),
+                        self.steps[-1],
+                    ]
+                }
             )
         with self.assertRaises(ValueError):
             validate({"steps": self.steps[:2] + [{"op": "compare", "from": [1, 2]}]})
@@ -223,7 +239,10 @@ class MixedEvidence(unittest.TestCase):
             self.assertEqual(
                 generated(self.request, *raw), [s for s in raw if s["op"] != "summary"] + [self.final]
             )
-        for raw in ([self.news, self.final], [self.papers, self.news, dict(self.final, target="articles")]):
+        for raw in (
+            [self.news, self.final],
+            [self.papers, self.news, dict(self.final, target="articles")],
+        ):
             with self.assertRaises(ValueError):
                 decode(json.dumps(dict(steps=raw)))
         # The request, not the historic writer label, requires a full news article.
@@ -285,14 +304,17 @@ class MixedEvidence(unittest.TestCase):
 
 
 class ArticlePlans(unittest.TestCase):
-    counts = dict(op="news_counts", term="풍력", years=[2024, 2024], months=[4, 9], field="all", by="month")
+    counts = dict(
+        op="news_counts", term="풍력", years=[2024, 2024], months=[4, 9], field="all", by="month"
+    )
     summary = {"op": "summary", "from": 1}
 
     def test_counts_and_bodies_are_distinct(self):
         for q in ("풍력 뉴스의 내용요약", "집계가 아닌 풍력 기사 요약"):
             plan = generated(q, self.counts, self.summary)
             self.assertEqual(
-                plan[0], dict(op="news", term="풍력", years=[2024, 2024], months=[4, 9], field="all", limit=8)
+                plan[0],
+                dict(op="news", term="풍력", years=[2024, 2024], months=[4, 9], field="all", limit=8),
             )
             self.assertEqual(plan[1]["target"], "articles")
         self.assertEqual(generated("풍력 기사 집계", self.counts), [self.counts])
@@ -376,7 +398,9 @@ class Evidence(unittest.TestCase):
         result, _ = run(steps, lambda *_: data(rows), generate=lambda docs: docs[0]["abstract"])
         self.assertEqual(result["state"], "complete")
         self.assertIn("초록 부족 1편 제외", result["blocks"][0]["title"])
-        result, _ = run(steps, lambda *_: data([missing]), generate=lambda docs: self.fail("no evidence"))
+        result, _ = run(
+            steps, lambda *_: data([missing]), generate=lambda docs: self.fail("no evidence")
+        )
         self.assertEqual(result["state"], "partial")
         with self.assertRaises(ValueError):
             select_documents([dict(period="2024", count=2)], "articles")
@@ -404,7 +428,10 @@ class Evidence(unittest.TestCase):
                 [json.dumps({"items": [dict(good, text="발전회사는 태양광 90건을 설치했다.")]})], rows
             )
         )
-        steps = [dict(op="news", term="시설", limit=2), {"op": "summary", "from": 1, "target": "articles"}]
+        steps = [
+            dict(op="news", term="시설", limit=2),
+            {"op": "summary", "from": 1, "target": "articles"},
+        ]
         answer, _ = run(steps, lambda *_: data(rows), generate=lambda docs: report)
         self.assertEqual(answer["state"], "partial")
         self.assertEqual(answer["executionPlan"]["nodes"][-1]["status"], "일부 확인")
@@ -414,7 +441,10 @@ class Evidence(unittest.TestCase):
             ("articles", self.news, "생산 시설을 가동했다"),
             ("papers", self.paper, "온도 민감도를 측정했다"),
         ):
-            payload = lambda n: json.dumps(dict(items=[dict(id=1, sentence=n, text="요약 결과입니다.")]))
+
+            def payload(n):
+                return json.dumps(dict(items=[dict(id=1, sentence=n, text="요약 결과입니다.")]))
+
             self.assertIn(quote, document_messages("요약", [row], target)[1]["content"])
             result = document_text(payload(1), [row], target)
             self.assertIn("[1]", result["text"])

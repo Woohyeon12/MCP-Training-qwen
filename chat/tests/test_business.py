@@ -1,19 +1,16 @@
 """Company and document regressions with synthetic inputs."""
 
 import sqlite3
-import sys
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "sources"), str(ROOT / "remote")]
-import business
-import live_business
-from live_engine import run
-from live_ops import BUSINESS
-from live_plan import FIELDS, validate
-from live_verify import validate_plan, verify_answer
-from local_data import check
+from core.operations import BUSINESS
+from core.schema import FIELDS, validate
+from serving import business as live_business
+from serving.engine import run
+from serving.metrics import LINKS
+from serving.verify import validate_plan, verify_answer
+from tools import business
+from tools.store import check
 
 
 class Rules(unittest.TestCase):
@@ -155,7 +152,7 @@ class Rules(unittest.TestCase):
         validate_plan(question, steps, None)
 
         def read(op, args):
-            self.assertTrue(set(live_business.LINKS) <= set(args["metrics"]))
+            self.assertTrue(set(LINKS) <= set(args["metrics"]))
             return dict(
                 rows=[dict(tech_staff=i, size_code="0", company=str(i)) for i in [4, 1, 9, None]],
                 source="test",

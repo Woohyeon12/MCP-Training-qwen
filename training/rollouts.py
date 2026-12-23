@@ -3,6 +3,21 @@
 import warnings
 
 from settings import fingerprint
+from training.reward import grade
+
+
+def response(draw):
+    return [e["raw"] for e in draw["events"]], all(e["finished"] for e in draw["events"])
+
+
+def score_draw(draw, case, cfg):
+    raw, end = response(draw)
+    score = grade(case, raw, end, cfg["reward"])
+    draw["result"].update(score)
+    if "turn_rewards" in score:
+        for event, value in zip(draw["events"], score["turn_rewards"], strict=True):
+            event["reward"] = value
+    return draw
 
 
 def cut_at_eos(ids, ends):
@@ -117,7 +132,9 @@ class TrajectoryActor:
         return self._batch(case, None if seed is None else [seed])[0]
 
     def _batch(self, case, seeds):
-        from core.trajectory import MAX_STEPS, Fault, Session
+        from core.schema import MAX_STEPS
+        from core.trajectory import Session
+        from core.validator import Fault
 
         count = 1 if seeds is None else len(seeds)
         sessions = [Session(case) for _ in range(count)]

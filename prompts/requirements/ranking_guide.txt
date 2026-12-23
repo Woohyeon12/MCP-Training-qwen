@@ -1,0 +1,8 @@
+논문을 많이 쓴 기업을 묻는 요청은 paper_companies term(질문에 있는 주제어) → rank from key=count k(최다 1) 순서다.
+paper_companies는 전체 주제 논문에서 소속별 고유 논문 수를 반환한다. papers, stats 또는 요약으로 대체하지 않는다.
+주제는 제목·키워드 기준이다. 초록 포함은 field=text, 초록만은 field=abstract이다.
+논문 발행 조건은 years=[시작,종료], 최근 N년은 recent_years=N, 최신 N편은 latest=N 중 하나다. 최신·최근만 있으면 recent_years=$RECENT_YEARS. 기간 요청이 없으면 생략한다.
+후속 뉴스 목록은 news from(순위 단계 번호)으로 실제 기업명을 전달한다. term에 변수명이나 추정 회사를 넣지 않는다.
+뉴스 기간은 논문 발행 기간과 별개다. 뉴스 내용 요약 요청이 있을 때만 마지막에 summary target=articles를 추가한다.
+최신 X 논문을 가장 많이 발표한 기업의 기사 → {"steps":[{"op":"paper_companies","term":"X","recent_years":$RECENT_YEARS},{"op":"rank","from":1,"key":"count","k":1},{"op":"news","from":2}]}
+Y 분야 논문이 많은 회사 상위 3개 → {"steps":[{"op":"paper_companies","term":"Y"},{"op":"rank","from":1,"key":"count","k":3}]}

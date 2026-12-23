@@ -1,11 +1,12 @@
 import {sources} from './bridge/sources.mjs';
+import {chat, timeoutMs} from './bridge/config.mjs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
-const host = process.env.KTL_SSH_HOST || 'ktl';
-const service = process.env.KTL_CHAT_REMOTE_DIR || '/opt/mcp/chat/remote';
-const python = process.env.KTL_CHAT_REMOTE_PYTHON || '/opt/mcp/.venv/bin/python';
+const host = process.env.KTL_SSH_HOST || chat.ssh.host;
+const service = process.env.KTL_CHAT_REMOTE_DIR || chat.ssh.remote_dir;
+const python = process.env.KTL_CHAT_REMOTE_PYTHON || chat.ssh.python;
 function sshProcess() {
   if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(host) ||
       ![service,python].every(value => /^\/[a-zA-Z0-9_./-]+$/.test(value))) {
@@ -84,7 +85,7 @@ export class KtlMcp {
   async call(name, args = {}, onPlan, onUpdate) {
     const tools = await this.connect();
     if (!tools.some(t=>t.name===name)) throw new Error('등록되지 않은 MCP 도구입니다.');
-    const result = await this.request('tools/call',{name,arguments:args},1200000,onPlan,onUpdate);
+    const result = await this.request('tools/call',{name,arguments:args},timeoutMs,onPlan,onUpdate);
     const snippet = result.content?.find(x=>x.type==='text')?.text;
     if (result.isError) throw new Error((snippet || 'KTL 조회 실패').slice(0,550));
     let data = result.structuredContent;

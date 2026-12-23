@@ -1,14 +1,15 @@
+import limits from '../../config/execution.json' with {type:'json'};
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {python} from './sources.mjs';
-import {previewTable} from '../web/presentation.mjs';
-import {analyze} from '../web/insights.mjs';
+import {previewTable} from '../../web/presentation.mjs';
+import {analyze} from '../../web/insights.mjs';
 
 const script=fileURLToPath(new URL('../sources/workbook.py',import.meta.url));
 export async function workbook({question,answer,model}){
   const tables=answer.blocks.filter(b=>b.kind==='table'&&b.rows?.length);
   if(!tables.length||tables.length>32||tables.some(t=>t.columns.length>80||
-     t.rows.length>5000||t.rowCount>t.rows.length||t.rows.some(row=>row.length!==t.columns.length)))
+     t.rows.length>limits.execution.max_rows||t.rowCount>t.rows.length||t.rows.some(row=>row.length!==t.columns.length)))
     throw Error('전체 표와 조회 범위를 확인하세요.');
   const report=analyze(question,answer,model);
   const payload=JSON.stringify({report,tables:tables.map(previewTable).map(({title,columns,keys,rows,citations})=>({title,columns,keys,rows,citations:!!citations}))});

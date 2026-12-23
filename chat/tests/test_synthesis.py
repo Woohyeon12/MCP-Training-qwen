@@ -1,27 +1,34 @@
 """Contract tests using invented entities and the normal live execution engine."""
 
 import json
-import sys
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "remote"), str(ROOT / "sources")]
-from business import MoneyChecks
-from live_business import plan, relevant
-from live_engine import run, table
-from live_plan import bind_summary, validate
-from live_synthesis import Request, collect, render, changes, validate_answer, writer_input, select_documents
-from live_planner import propose, check as check_proposal
-from live_verify import validate_plan, verify_answer
-from live_results import analysis_plan
-from local_data import check
+from core.planner import bind_summary
+from core.schema import validate
+from serving.business import plan, relevant
+from serving.engine import run, table
+from serving.memory import analysis_plan
+from serving.planner import check as check_proposal
+from serving.planner import propose
+from serving.synthesis import (
+    Request,
+    changes,
+    collect,
+    render,
+    select_documents,
+    validate_answer,
+    writer_input,
+)
+from serving.verify import validate_plan, verify_answer
+from tools.business import MoneyChecks
+from tools.store import check
 
 
 class Synthesis(unittest.TestCase):
     def test_summary_uses_selected_inputs_for_any_document_or_table_pair(self):
         from itertools import combinations_with_replacement
-        from live_engine import structure
+
+        from serving.engine import structure
 
         for left, right in combinations_with_replacement(
             ("papers", "news", "patents", "business", "news_counts"), 2
@@ -121,7 +128,9 @@ class Synthesis(unittest.TestCase):
             return '{"ids":[2,4,6]}'
 
         chosen = select_documents(packet, choose)
-        self.assertEqual([[r["id"] for r in p["records"]] for p in chosen["results"]], [[2], [4, 6], [7]])
+        self.assertEqual(
+            [[r["id"] for r in p["records"]] for p in chosen["results"]], [[2], [4, 6], [7]]
+        )
         for ids in ([1, 2], [1, 4, 10], [True, 4], [1, 2, 3, 4], []):
             self.assertIs(select_documents(packet, lambda *_: json.dumps(dict(ids=ids))), packet)
 
@@ -166,17 +175,22 @@ class Synthesis(unittest.TestCase):
         self.assertEqual(original, chosen)
         self.assertEqual(bad[-1]["from"], [3, 4])
         legacy = docs + [{"op": "summary", "target": "mixed", "from": [2, 3, 4]}]
-        self.assertEqual(bind_summary(check_proposal(q, dict(steps=legacy), {})), bind_summary(corrected))
+        self.assertEqual(
+            bind_summary(check_proposal(q, dict(steps=legacy), {})), bind_summary(corrected)
+        )
 
     def test_finance_cannot_be_replaced_by_document_totals(self):
         q = "늘봄의 논문과 뉴스를 재무와 연결해 종합해 줘"
         docs = [dict(op="papers", term="늘봄", field="all"), dict(op="news", term="늘봄")]
         for last in ("synthesis", "mixed"):
             with self.assertRaisesRegex(ValueError, "재무"):
-                check_proposal(q, dict(steps=docs + [{"op": "summary", "target": last, "from": [1, 2]}]), {})
+                check_proposal(
+                    q, dict(steps=docs + [{"op": "summary", "target": last, "from": [1, 2]}]), {}
+                )
         regular = docs + [{"op": "summary", "target": "mixed", "from": [1, 2]}]
         self.assertEqual(
-            check_proposal("늘봄의 논문과 뉴스로 연구 목표를 제안해 줘", dict(steps=regular), {}), regular
+            check_proposal("늘봄의 논문과 뉴스로 연구 목표를 제안해 줘", dict(steps=regular), {}),
+            regular,
         )
 
     def test_observations_reference_all_three_sources(self):
@@ -214,9 +228,13 @@ class Synthesis(unittest.TestCase):
             "재무 표와 논문 목록을 순서대로 보여줘",
         ]:
             self.assertIsNone(Request.parse(q, {}), q)
-        self.assertIsNone(Request.parse("전망은 빼고 목록만 보여줘", {"response": {"mode": "synthesis"}}))
+        self.assertIsNone(
+            Request.parse("전망은 빼고 목록만 보여줘", {"response": {"mode": "synthesis"}})
+        )
         self.assertIsNone(Request.parse("산업 전망 관련 뉴스 목록", {"response": {"mode": "synthesis"}}))
-        self.assertIsNone(Request.parse("‘시장 전망’이 들어간 뉴스 3건", {"response": {"mode": "steps"}}))
+        self.assertIsNone(
+            Request.parse("‘시장 전망’이 들어간 뉴스 3건", {"response": {"mode": "steps"}})
+        )
         self.assertIsNotNone(Request.parse("기사를 각각 요약한 뒤 종합 의견을 줘", {}))
         self.assertFalse(relevant("뉴스에서 매출 증가율을 찾아줘", None))
         self.assertTrue(relevant("늘봄의 영업이익을 조사하고 기사 본문을 근거로 판단해줘", None))
@@ -234,10 +252,12 @@ class Synthesis(unittest.TestCase):
         )
         self.assertEqual(steps[-1]["from"], [1, 2])
         selected = validate({"steps": steps[:-1] + [dict(steps[-1], **{"from": [2]})]})
-        from live_engine import structure
+        from serving.engine import structure
 
         plan = structure(selected)
-        packet, sources, required = collect(req, selected, {1: [{"count": 999}], 2: [{"count": 4}]}, plan, [])
+        packet, sources, required = collect(
+            req, selected, {1: [{"count": 999}], 2: [{"count": 4}]}, plan, []
+        )
         self.assertEqual([r["step"] for r in packet["results"]], [2])
         self.assertEqual(required, {2})
         self.assertNotIn("999", str(sources))
@@ -258,7 +278,10 @@ class Synthesis(unittest.TestCase):
 
     def test_source_codes_and_requested_outlook(self):
         req = Request.parse("가격 변화를 보고 전망을 알려줘", {})
-        seen = {1: (1, {"year": 2022}, None), 4: (2, dict(date="2024-01-02", excerpt="수요가 늘었다."), None)}
+        seen = {
+            1: (1, {"year": 2022}, None),
+            4: (2, dict(date="2024-01-02", excerpt="수요가 늘었다."), None),
+        }
         obj = dict(
             conclusion=dict(text="변동이 관찰됐다.", refs=["R1"]),
             evidence=dict(text="2024 년 보도에서 수요가 늘었다.", refs=["R4"]),
@@ -285,7 +308,9 @@ class Synthesis(unittest.TestCase):
         validate_plan(q, steps, None)
         with self.assertRaises(ValueError):
             validate_plan(
-                q, request.bind([dict(op="companies", names=["늘봄"]), dict(op="news", term="늘봄")]), None
+                q,
+                request.bind([dict(op="companies", names=["늘봄"]), dict(op="news", term="늘봄")]),
+                None,
             )
 
         def reader(op, args):
@@ -308,7 +333,9 @@ class Synthesis(unittest.TestCase):
                 self.assertEqual(op, "business_documents")
                 self.assertEqual(args["focus"], ["매출"])
                 self.assertNotIn("years", args)
-                rows = [dict(uid="1", title="수요 개선", body="수요 증가가 관측됐다.", date="2024-08-01")]
+                rows = [
+                    dict(uid="1", title="수요 개선", body="수요 증가가 관측됐다.", date="2024-08-01")
+                ]
             return dict(rows=rows, source="test", asof="2024")
 
         def generate(prompt, _):
@@ -350,7 +377,9 @@ class Synthesis(unittest.TestCase):
             dict(text="결과", refs=[1]),
         ):
             with self.assertRaises(ValueError):
-                validate_answer(json.dumps(dict(conclusion=item, observations=[bad])), req, evidence, {1, 2})
+                validate_answer(
+                    json.dumps(dict(conclusion=item, observations=[bad])), req, evidence, {1, 2}
+                )
 
     def test_same_statement_and_units(self):
         audit = object.__new__(MoneyChecks)

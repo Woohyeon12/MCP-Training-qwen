@@ -5,11 +5,11 @@ import unittest
 from types import SimpleNamespace
 
 from core.replay import execute
-from core.trajectory import LIVE_FIELDS, Session, compact, instruction, teacher
+from core.schema import FIELDS
+from core.trajectory import Session, compact, instruction, teacher
 from settings import CONFIG, read
-from training.pipeline import response, score_draw
-from training.rollouts import TrajectoryActor
-from training.scoring import grade
+from training.reward import grade
+from training.rollouts import TrajectoryActor, response, score_draw
 
 CFG = read(CONFIG)
 
@@ -59,7 +59,7 @@ class TrajectoryTest(unittest.TestCase):
 
     def test_contract_and_frontier(self):
         self.assertEqual(
-            set(LIVE_FIELDS),
+            set(FIELDS),
             set(json.loads(instruction().split("동작별 설명·허용 인수 ")[1].splitlines()[0])),
         )
         self.assertEqual(

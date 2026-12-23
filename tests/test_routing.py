@@ -9,7 +9,7 @@ from generation.dataset import freeze
 from serving.planner import route_plan
 from serving.server import respond
 from settings import CONFIG, read
-from training.scoring import grade
+from training.reward import grade
 
 
 def options(mode):
@@ -38,7 +38,7 @@ class RoutingTest(unittest.TestCase):
                     return "안건을 미리 공유하고 결정 사항을 기록하세요."
 
                 with patch(
-                    "sources.store.Store.__init__", side_effect=AssertionError("Unexpected data access")
+                    "tools.store.Store.__init__", side_effect=AssertionError("Unexpected data access")
                 ):
                     answer = respond(q, options=options(mode), infer=infer)
                 self.assertEqual(answer["state"], "answered")
@@ -95,9 +95,9 @@ class RoutingTest(unittest.TestCase):
             "years": [2021, 2022],
         }
         with (
-            patch("sources.store.Store.__init__", return_value=None),
-            patch("sources.store.Store.db", create=True),
-            patch("sources.store.Store.__call__", return_value=fake) as source,
+            patch("tools.store.Store.__init__", return_value=None),
+            patch("tools.store.Store.db", create=True),
+            patch("tools.store.Store.__call__", return_value=fake) as source,
         ):
             drafts = iter(policy(q, nodes))
             source.reset_mock()

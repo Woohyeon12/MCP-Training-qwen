@@ -1,5 +1,9 @@
-param([switch]$NoBrowser, [int]$Port = 8765)
+param([switch]$NoBrowser, [ValidateRange(1,65535)][int]$Port)
 $ErrorActionPreference = 'Stop'
+if (-not $PSBoundParameters.ContainsKey('Port')) {
+    $config = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot '../config/model.json') | ConvertFrom-Json
+    $Port = if ($env:KTL_CHAT_PORT) { [int]$env:KTL_CHAT_PORT } else { $config.chat.port }
+}
 $address = "http://127.0.0.1:$Port"
 function Test-KtlChat {
     try { return (Invoke-RestMethod -Uri "$address/api/app" -TimeoutSec 2).app -eq 'ktl-mcp-chat' }

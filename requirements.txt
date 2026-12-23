@@ -1,2 +1,3 @@
 # Python 3.12 - MCP server and CPU integration tests
 mcp==1.30.0
+jsonschema==4.26.0

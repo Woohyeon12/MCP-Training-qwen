@@ -4,6 +4,8 @@ from collections import defaultdict
 from math import isfinite
 from statistics import mean, median, pstdev
 
+from settings import EXECUTION
+
 METRICS = {
     "count",
     "citations",
@@ -24,97 +26,99 @@ METRICS = {
     "previous_count",
 }
 KEYS = {"code", "year", "period", "number", "uid", "cn", "company", "sector", "date", "market"}
-LABELS = {
-    "origin": "자료 출처",
-    "label": "기술분야 설명",
-    "grp": "기업집단",
-    "ipc": "IPC 분야",
-    "verified": "기간 내 출원 확인 기업 수",
-    "code": "종목코드",
-    "company": "기업",
-    "sector": "업종",
-    "market": "시장",
-    "business": "사업·제품",
-    "alias": "별칭",
-    "number": "출원번호",
-    "title": "제목",
-    "abstract": "초록 발췌",
-    "solution": "해결수단 발췌",
-    "year": "연도",
-    "period": "기간",
-    "date": "일자",
-    "uid": "기사 ID",
-    "body": "본문 발췌",
-    "url": "링크",
-    "media": "언론사",
-    "cn": "논문 ID",
-    "citations": "피인용 수",
-    "keyword": "키워드",
-    "affiliation": "소속",
-    "count": "건수",
-    "rank": "순위",
-    "score": "유사도",
-    "previous_count": "전기 건수",
-    "delta": "증감",
-    "rate": "증감률(%)",
-    "gap": "절대 차이",
-    "left_count": "왼쪽 건수",
-    "right_count": "오른쪽 건수",
-    "n": "표본 수",
-    "sum": "합계",
-    "mean": "평균",
-    "median": "중앙값",
-    "min": "최소",
-    "max": "최대",
-    "std": "표준편차(모집단)",
-    "term": "검색어",
-    "left": "왼쪽 기업",
-    "right": "오른쪽 기업",
-    "basis": "비교 근거",
-}
+LABELS = dict(
+    origin="자료 출처",
+    label="기술분야 설명",
+    grp="기업집단",
+    ipc="IPC 분야",
+    verified="기간 내 출원 확인 기업 수",
+    code="종목코드",
+    company="기업",
+    sector="업종",
+    market="시장",
+    business="사업·제품",
+    alias="별칭",
+    number="출원번호",
+    title="제목",
+    abstract="초록 발췌",
+    solution="해결수단 발췌",
+    year="연도",
+    period="기간",
+    date="일자",
+    uid="기사 ID",
+    body="본문 발췌",
+    url="링크",
+    media="언론사",
+    cn="논문 ID",
+    citations="피인용 수",
+    keyword="키워드",
+    affiliation="소속",
+    count="건수",
+    rank="순위",
+    score="유사도",
+    previous_count="전기 건수",
+    delta="증감",
+    rate="증감률(%)",
+    gap="절대 차이",
+    left_count="왼쪽 건수",
+    right_count="오른쪽 건수",
+    n="표본 수",
+    sum="합계",
+    mean="평균",
+    median="중앙값",
+    min="최소",
+    max="최대",
+    std="표준편차(모집단)",
+    term="검색어",
+    left="왼쪽 기업",
+    right="오른쪽 기업",
+    basis="비교 근거",
+)
 
 
 LABELS.update(share="전체 중 비율(%)", total="전체 합계", left_sum="왼쪽 누적", right_sum="오른쪽 누적")
-METRICS.update({"share", "total", "left_sum", "right_sum"})
+METRICS.update({"share", "total", "left_sum", "right_sum", "value"})
+LABELS.update(previous_value="직전 관측값")
+LABELS.update(value="관측값", metric="지표명", unit="단위")
 
-AMOUNTS = {
-    "sales": "매출액",
-    "op_profit": "영업이익",
-    "net_profit": "당기순이익",
-    "liabilities": "부채총계",
-    "equity": "자본총계",
-    "current_assets": "유동자산",
-    "current_debt": "유동부채",
-}
-BUSINESS = {
-    "size": "기업규모(명부)",
-    "sector": "업종",
-    "market": "시장",
-    "business": "주요 제품",
-    "industry": "산업",
-    "established": "설립연도",
-    "listed": "상장일",
-    "avg_staff": "평균 직원(명)",
-    "employees": "직원 수(명)",
-    "tech_staff": "기술직(명)",
-    "tech_ratio": "기술직 비중(%)",
-    "advanced_staff": "고급 기술직(명)",
-    "institute": "부설연구소",
-    "institute_year": "연구소 설립연도",
-    "venture": "벤처 인증",
-    "innobiz": "이노비즈",
-    "new_tech": "신기술 인증(건)",
-    "new_product": "신제품 인증(건)",
-    "designs": "디자인 등록",
-    "developments": "기술개발(3년)",
-    "transfers": "기술 상용화(3년)",
-    "products": "제품 상용화(3년)",
-    "rnd": "연구개발비(백만원)",
-    "margin": "영업이익률(%)",
-    "patent_total": "특허 출원(건)",
-    "news_total": "제목에 기업명(기사)",
-    "paper_total": "소속 일치 논문(편)",
-}
+AMOUNTS = dict(
+    sales="매출액",
+    op_profit="영업이익",
+    net_profit="당기순이익",
+    liabilities="부채총계",
+    equity="자본총계",
+    current_assets="유동자산",
+    current_debt="유동부채",
+)
+BUSINESS = dict(
+    size="기업규모(명부)",
+    sector="업종",
+    market="시장",
+    business="주요 제품",
+    industry="산업",
+    established="설립연도",
+    listed="상장일",
+    avg_staff="평균 직원(명)",
+    employees="직원 수(명)",
+    tech_staff="기술직(명)",
+    tech_ratio="기술직 비중(%)",
+    advanced_staff="고급 기술직(명)",
+    institute="부설연구소",
+    institute_year="연구소 설립연도",
+    venture="벤처 인증",
+    innobiz="이노비즈",
+    new_tech="신기술 인증(건)",
+    new_product="신제품 인증(건)",
+    designs="디자인 등록",
+    developments="기술개발(3년)",
+    transfers="기술 상용화(3년)",
+    products="제품 상용화(3년)",
+    rnd="연구개발비(백만원)",
+    margin="영업이익률(%)",
+    patent_total="특허 출원(건)",
+    news_total="제목에 기업명(기사)",
+    paper_total="소속 일치 논문(편)",
+)
 BUSINESS.update({k: v + "(환산 백만원)" for k, v in AMOUNTS.items()})
 LABELS.update(
     BUSINESS,
@@ -199,14 +203,14 @@ def join(left, right, key, how):
                         raise ValueError("중복 열을 구분할 수 없습니다.")
                     merged[dst] = value
                 out.append(merged)
-                if len(out) > 2000:
+                if len(out) > EXECUTION["max_join_rows"]:
                     raise ValueError("조인 결과가 너무 큽니다.")
     return out
 
 
 def periods(rows):
     when = "period" if "period" in rows[0] else "year"
-    keys = [k for k in ("code", "term") if k in rows[0]]
+    keys = [k for k in ("code", "term", "metric", "unit", "basis") if k in rows[0]]
     out = []
     for items in groups(rows, keys).values():
         prior = {}
@@ -215,16 +219,17 @@ def periods(rows):
             if i in prior:
                 raise ValueError("동일 기간의 중복 행을 먼저 집계하세요.")
             old = prior.get(i - 1)
-            now = r["count"]
+            now = r.get("value") if "metric" in r else r["count"]
             if not numeric(now):
                 raise ValueError("기간 비교에 필요한 값이 없습니다.")
             change = now - old if old is not None else None
+            preceding = "previous_value" if "metric" in r else "previous_count"
             out.append(
                 dict(
                     r,
-                    previous_count=old,
                     delta=change,
                     rate=round(100 * change / old, 4) if old else None,
+                    **{preceding: old},
                 )
             )
             prior[i] = now
@@ -240,14 +245,14 @@ def gap(rows):
     for r in join(a, b, "year", "inner"):
         x, y = r["count"], r["right_count"]
         out.append(
-            {
-                "year": r["year"],
-                "left": a[0]["company"],
-                "right": b[0]["company"],
-                "left_count": x,
-                "right_count": y,
-                "gap": abs(x - y),
-            }
+            dict(
+                year=r["year"],
+                left=a[0]["company"],
+                right=b[0]["company"],
+                left_count=x,
+                right_count=y,
+                gap=abs(x - y),
+            )
         )
     return out
 
@@ -272,7 +277,7 @@ def calculate(step, rows, right=None):
         if {r["year"] for r in a} != {r["year"] for r in b} or not a:
             raise ValueError("양쪽 집계의 연도가 달라 누적 차이를 산출하지 않았습니다.")
         x, y = (sum(r["count"] for r in part) for part in (a, b))
-        return [{"left": left[0], "right": right[0], "left_sum": x, "right_sum": y, "gap": abs(x - y)}]
+        return [dict(left=left[0], right=right[0], left_sum=x, right_sum=y, gap=abs(x - y))]
     if not all(key in r for r in rows):
         raise ValueError("결과에 " + key + " 열이 없습니다.")
     if op == "filter":
@@ -310,15 +315,15 @@ def calculate(step, rows, right=None):
             x = [r[key] for r in subset]
             out.append(
                 dict(zip(keys, group))
-                | {
-                    "n": len(x),
-                    "sum": round(sum(x), 6),
-                    "min": min(x),
-                    "max": max(x),
-                    "mean": round(mean(x), 6),
-                    "median": median(x),
-                    "std": round(pstdev(x), 6),
-                }
+                | dict(
+                    n=len(x),
+                    sum=round(sum(x), 6),
+                    min=min(x),
+                    max=max(x),
+                    mean=round(mean(x), 6),
+                    median=median(x),
+                    std=round(pstdev(x), 6),
+                )
             )
         elif op == "rank":
             prev = None
@@ -327,7 +332,7 @@ def calculate(step, rows, right=None):
             ):
                 if prev != row[key]:
                     rank = pos
-                if rank > step.get("k", 5):
+                if rank > step.get("k", EXECUTION["default_k"]):
                     break
                 prev = row[key]
                 out.append(dict(rank=rank, **{k: v for k, v in row.items() if k != "rank"}))

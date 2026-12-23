@@ -1,13 +1,13 @@
 """Check the plan against the request, then the returned records against the plan."""
 
 import re
-from itertools import pairwise
 
-from serving.scope import Intent, search_field
+from serving.scope import COUNT, DOC, DOMAINS, Intent, amount, search_field
 
 SCHEMAS = {
     "companies": {"company", "sector", "code"},
     "filings": {"year", "count", "company", "code"},
+    "news_values": {"value", "metric", "unit", "basis", "period", "date"},
     "news_counts": {"period", "count", "term"},
     "news": {"uid", "title", "date", "body", "media"},
     "patents": {"number", "date", "title", "abstract", "company", "code"},
@@ -33,13 +33,13 @@ def validate_plan(question, steps, previous):
         and re.search("검색|조회|찾아|건수|최신|몇\\s*건", question)
     ):
         raise ValueError("자료 조회 질문에는 원천 조회 단계가 필요합니다.")
-    if "news_values" in ops or "answer" in ops:
+    if ops == {"news_values"} or "answer" in ops:
         return
     if re.search("기업별|회사별|보고서|리포트|종합", question) and "previous" not in ops:
         metrics = {k for s in steps if s["op"] == "business" for k in s["metrics"]}
         for pattern, key, domains in (
             ("논문", "paper_total", {"papers", "paper_count", "paper_companies", "related"}),
-            ("뉴스|기사", "news_total", {"news", "news_counts"}),
+            ("뉴스|기사", "news_total", {"news", "news_counts", "news_values"}),
             (
                 "특허|출원",
                 "patent_total",
@@ -63,7 +63,8 @@ def validate_plan(question, steps, previous):
                 + " 자료 조회가 계획에서 누락됐습니다. 요청한 각 자료를 별도 단계로 연결하세요."
             )
     if steps[-1].get("target") in {"synthesis", "company_report"}:
-        from serving.metrics import TERMS, compact, relevant
+        from serving.business import relevant
+        from serving.metrics import TERMS, compact
 
         if relevant(question, previous):
             required = {key for key, pattern in TERMS.items() if re.search(pattern, compact(question))}
@@ -76,7 +77,7 @@ def validate_plan(question, steps, previous):
                 )
         if re.search(
             r"(?:뉴스|기사)(?:에서|로|에|의)?\s*(?:어떻게|내용|본문|근거|나타|드러|다루)", question
-        ) and not ops & {"news", "previous"}:
+        ) and not ops & {"news", "previous", "news_values"}:
             raise ValueError("기사 본문이 필요한 질문에는 news 조회를 포함하세요.")
     if (
         "similar" not in ops
@@ -106,6 +107,10 @@ def validate_plan(question, steps, previous):
         raise ValueError("요청한 설명에 필요한 근거 조회와 요약을 포함하세요.")
     if req.terms and not any(all(s.get(k) == v for k, v in req.terms.items()) for s in steps):
         raise ValueError("포함·제외할 검색어를 한 문서에 적용하세요.")
+    # A branch can cover one or several requested intervals. Check the union per
+    # search, otherwise an unrelated successful search can hide a missing year.
+    split_years = {}
+    requested = {y for a, b in req.windows for y in range(a, b + 1)}
     columns = {}
     for i, s in enumerate(steps, 1):
         op = s["op"]
@@ -126,12 +131,18 @@ def validate_plan(question, steps, previous):
             continue
         source = columns.get(s.get("from"))
         if op in {"rank", "filter", "stats", "share", "join", "compare", "gap", "total_gap"}:
-            keys = {s.get("key", "count")}
+            keys = {
+                s.get("key", "value" if op == "compare" and source and "value" in source else "count")
+            }
             if s.get("by"):
                 keys.add(s["by"])
             if op in ("gap", "total_gap"):
                 keys |= {"year", "company"}
             if source is not None and keys - source:
+                if op == "compare" and source & {"cn", "uid", "number"}:
+                    raise ValueError(
+                        f"{i}단계 compare는 기간별 수치 전용입니다. 문서 내용 비교는 대상별 원문 조회 뒤 summary에 원문 표를 연결하세요. 건수 비교는 먼저 rollup으로 집계하세요."
+                    )
                 raise ValueError(
                     f"{i}단계 연산에 필요한 열이 없습니다. 사용 가능 열 " + " ".join(sorted(source))
                 )
@@ -149,13 +160,24 @@ def validate_plan(question, steps, previous):
                     columns[i] = source | more.get(op, set())
         if op in SCHEMAS:
             columns[i] = SCHEMAS[op] | ({s["by"]} if op == "stats" and s.get("by") else set())
+        if op == "news_values" and s.get("by") == "year":
+            columns[i].add("year")
         if op in ("news", "news_counts", "papers", "patents") and "term" in s:
             domain = "news" if op == "news_counts" else op
             if domain in req.unbounded and any(
                 k in s for k in ("years", "months", "window", "year_set")
             ):
                 raise ValueError(f"{i}단계에 다른 자료의 기간을 적용하지 마세요.")
-            for key, value in req.scope(op).items():
+            wanted = req.scope(op)
+            if requested and not req.clauses and s.get("years") and not s.get("from"):
+                lo, hi = s["years"]
+                actual = set(s.get("year_set", range(lo, hi + 1)))
+                if not actual or not actual <= requested or min(actual) < lo or max(actual) > hi:
+                    raise ValueError(f"{i}단계의 기간이 비교 범위를 벗어납니다.")
+                group = (op, s["term"], s.get("field"), tuple(s.get("also", [])))
+                split_years.setdefault(group, set()).update(actual)
+                wanted = {k: v for k, v in wanted.items() if k not in {"years", "year_set"}}
+            for key, value in wanted.items():
                 if s.get(key) != value and not (op == "news" and s.get("from")):
                     raise ValueError(f"{i}단계의 {key} 기간과 질문을 일치시키세요.")
             field = search_field(req.clauses.get(op, question), op)
@@ -170,6 +192,8 @@ def validate_plan(question, steps, previous):
             for key in ("number", "uid", "cn"):
                 if s.get(key) and s[key] not in question:
                     raise ValueError("질문에 없는 문서 번호를 사용하지 마세요.")
+    if any(covered != requested for covered in split_years.values()):
+        raise ValueError("비교하는 각 자료에 필요한 기간을 모두 포함하세요.")
 
 
 def buckets(step):
@@ -208,8 +232,11 @@ def record_issues(steps, data, *, sector_report=False):
                     yield f"{n}단계 · 조회 문서의 연도가 요청과 다릅니다."
                     break
             if s.get("from") and op == "patents" and not sector_report:
-                parent = data.get(s["from"], [])
-                if {r.get("code") for r in rows} != {r.get("code") for r in parent}:
+                ids = s["from"] if isinstance(s["from"], list) else [s["from"]]
+                expected = set(s.get("codes", [])) or {
+                    r["code"] for i in ids for r in data.get(i, []) if r.get("code")
+                }
+                if expected and {r.get("code") for r in rows} != expected:
                     yield f"{n}단계 · 일부 기업의 문서가 빠졌습니다."
             if "top_cited" in s and any(
                 r.get("rank", s["top_cited"] + 1) > s["top_cited"] for r in rows
@@ -217,7 +244,7 @@ def record_issues(steps, data, *, sector_report=False):
                 yield f"{n}단계 · 피인용 순위와 표시 범위를 확인하세요."
         if op == "similar" and (
             any("score" not in r for r in rows)
-            or any(a["score"] < b["score"] for a, b in pairwise(rows))
+            or any(a["score"] < b["score"] for a, b in zip(rows, rows[1:]))
         ):
             yield f"{n}단계 · 유사도 순위나 점수가 누락됐습니다."
         if op == "join" and s.get("how", "inner") == "inner":
@@ -235,11 +262,65 @@ def record_issues(steps, data, *, sector_report=False):
             yield f"{n}단계 · 비중 합계를 확인하세요."
 
 
+def document_limits(question, steps):
+    """Bind distinct quantities to the named source rather than applying the first to all."""
+    requests = [(i, s) for i, s in enumerate(steps) if s.get("op") in DOMAINS.values() and s.get("term")]
+    text = question.casefold()
+    anchors = sorted((text.find(s["term"].casefold()), i, s["op"]) for i, s in requests)
+    if len(anchors) < 2 or anchors[0][0] < 0 or len({p for p, _, _ in anchors}) != len(anchors):
+        return {}
+    limits = {}
+    for j, (start, i, op) in enumerate(anchors):
+        section = text[start : anchors[j + 1][0] if j + 1 < len(anchors) else len(text)]
+        docs = re.findall(DOC, section)
+        counts = list(COUNT.finditer(section))
+        if len(counts) != 1 or not docs or any(DOMAINS[d] != op for d in docs):
+            return {}
+        limits[i] = amount(counts[0])
+    return limits
+
+
 def verify_answer(question, steps, answer, output):
     req = Intent(question)
     ops = {s["op"] for s in steps}
     issues = []
     checks = []
+    if req.single_window and "years" in req.interval:
+        lo, hi = req.interval["years"]
+        checks.append("요청한 연도와 실제 조회 범위")
+        for t in answer.get("trace", []):
+            if t.get("tool") not in (
+                "filings",
+                "business",
+                "ipc",
+                "unique_filings",
+                "patent_count",
+                "paper_count",
+                "group_filings",
+            ):
+                continue
+            years = t.get("args", {}).get("years")
+            if not years or years[0] < lo or years[-1] > hi:
+                issues.append("기간 미지정 또는 요청과 다른 기준 연도가 적용됐습니다.")
+        for b in answer.get("blocks", []):
+            keys = b.get("keys", [])
+            if "year" not in keys or "code" not in keys or "size_code" not in keys:
+                continue
+            if any(
+                str(row[keys.index("year")]).isdigit() and not lo <= int(row[keys.index("year")]) <= hi
+                for row in b.get("rows", [])
+            ):
+                issues.append("재무 자료 기준 연도와 사용자 요청 연도가 일치하지 않습니다.")
+    if req.linked_paper and not any(
+        t.get("tool") == "related" and t.get("args", {}).get("number") for t in answer.get("trace", [])
+    ):
+        issues.append("기준 특허와 논문 간 연결을 조회하지 못했습니다.")
+    if req.windows and req.content_compare:
+        checks.append("비교 기간별 인용 근거")
+        cited = {str(v)[:4] for v in output.get("cited_dates", ())}
+        for lo, hi in req.windows:
+            if not any(str(y) in cited for y in range(lo, hi + 1)):
+                issues.append(f"{lo}~{hi}년 비교 근거 미확인")
     if not answer.get("blocks") and not answer.get("note"):
         issues.append("표시할 결과와 조회 근거를 확인할 수 없습니다.")
     if steps[-1].get("target") in {"synthesis", "company_report"}:
@@ -264,8 +345,11 @@ def verify_answer(question, steps, answer, output):
             size = req.size("news")
             if (
                 size
-                and re.search(
-                    r"(?:최신|최근)?\s*(?:뉴스|기사)\s*\d+\s*건(?!\s*(?:이상|이하|까지))", clause
+                and (
+                    req.by_article
+                    or re.search(
+                        r"(?:최신|최근)?\s*(?:뉴스|기사)\s*\d+\s*건(?!\s*(?:이상|이하|까지))", clause
+                    )
                 )
                 and "최대" not in clause
             ):
@@ -274,7 +358,7 @@ def verify_answer(question, steps, answer, output):
                     issues.append(
                         f"요청한 기사 {size}건 중 {node.get('evidenceCount', 0)}건의 요약 근거를 확인했습니다."
                     )
-    if "news_values" not in ops:
+    if ops != {"news_values"}:
         for key, pattern, domains in (
             ("논문", "논문", {"papers", "paper_count", "paper_companies", "related"}),
             (
@@ -290,7 +374,7 @@ def verify_answer(question, steps, answer, output):
                     "related",
                 },
             ),
-            ("기사", "뉴스|기사", {"news", "news_counts"}),
+            ("기사", "뉴스|기사", {"news", "news_counts", "news_values"}),
         ):
             if not re.search(pattern, question):
                 continue
@@ -305,14 +389,24 @@ def verify_answer(question, steps, answer, output):
                 issues.append(key + " 조회 누락")
         if req.rank and "news_counts" in ops and "rank" not in ops:
             issues.append("요청한 순위가 빠졌습니다.")
-        for s, node in zip(steps, answer["executionPlan"]["nodes"]):
+        limits = document_limits(question, steps)
+        available = {
+            b["step"]: len(b.get("rows", []))
+            for b in answer.get("blocks", [])
+            if b.get("step") and b.get("kind") == "table"
+        }
+        for index, (s, node) in enumerate(zip(steps, answer["executionPlan"]["nodes"])):
             if (
                 s["op"] not in ("news", "papers", "patents", "related", "similar")
                 or node["status"] != "완료"
             ):
                 continue
             op = s["op"]
-            size = req.size(op)
+            if op == "papers" and "top_cited" in s:
+                continue
+            if op == "patents" and req.linked_paper:
+                continue
+            size = limits.get(index, req.size(op))
             if (
                 not size
                 or req.limit_filter
@@ -321,7 +415,11 @@ def verify_answer(question, steps, answer, output):
             ):
                 continue
             actual = s.get("limit", s.get("k", 10))
-            if actual != size or (s is steps[-1] and len(output["rows"]) < size):
+            if (
+                actual != size
+                or (index in limits and available.get(index + 1, size) < size)
+                or (s is steps[-1] and len(output["rows"]) < size)
+            ):
                 issues.append(f"요청한 문서 수 {size}개를 확인하지 못했습니다.")
     if any(
         n.get("status") not in {"완료", "일부 확인"} for n in answer["executionPlan"]["nodes"]

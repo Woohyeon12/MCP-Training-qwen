@@ -1,21 +1,17 @@
 """Offline compatibility checks for the planner, bound observations and local evidence."""
 
-from pathlib import Path
 import sqlite3
-import sys
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "remote"), str(ROOT / "sources")]
-
-from affiliations import company_terms
-from local_data import paper_matches
-from live_engine import run, table
-from live_runtime import dispatch, parents
-from live_plan import validate, bind_summary
-from live_planner import check
-from live_verify import verify_answer
-from live_sector import overview
+from core.executor import dispatch, parents
+from core.planner import bind_summary
+from core.schema import validate
+from serving.engine import run, table
+from serving.planner import check
+from serving.sector import overview
+from serving.verify import verify_answer
+from tools.affiliations import company_terms
+from tools.store import paper_matches
 
 
 class Contract(unittest.TestCase):
@@ -96,7 +92,9 @@ class Contract(unittest.TestCase):
 
         def reader(op, args):
             rows = (
-                [dict(year=y, count=5) for y in [2022, 2023]] if op == "paper_count" else [dict(sample=True)]
+                [dict(year=y, count=5) for y in [2022, 2023]]
+                if op == "paper_count"
+                else [dict(sample=True)]
             )
             return dict(rows=rows, source="local", asof="test")
 

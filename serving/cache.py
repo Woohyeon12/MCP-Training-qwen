@@ -6,9 +6,16 @@ from copy import deepcopy
 from secrets import token_urlsafe
 from threading import Lock
 
+from settings import EXECUTION
+
 
 class ResultCache:
-    def __init__(self, ttl=8 * 3600, size=256, max_bytes=96 * 1024 * 1024):
+    def __init__(
+        self,
+        ttl=EXECUTION["cache_ttl_seconds"],
+        size=EXECUTION["cache_entries"],
+        max_bytes=EXECUTION["cache_bytes"],
+    ):
         self.ttl, self.size = ttl, size
         self.max_bytes = max_bytes
         self.used = 0

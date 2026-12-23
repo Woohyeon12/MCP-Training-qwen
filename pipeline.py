@@ -4,6 +4,7 @@ import argparse
 import json
 import subprocess
 import sys
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,6 +15,9 @@ def arguments():
     parser = argparse.ArgumentParser(description="MCP data, policy learning and serving")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("serve", help="Run the read-only stdio MCP server")
+    evaluation = actions.add_parser("evaluate", help="Compare two saved score files on frozen evidence")
+    for flag in ("--panel", "--baseline", "--candidate"):
+        evaluation.add_argument(flag, type=Path, required=True)
     for name in ("generate", "audit", "export", "sft", "grpo", "train"):
         cmd = actions.add_parser(name)
         cmd.add_argument("--data", type=Path, required=True, help="Directory of private frozen splits")
@@ -42,11 +46,16 @@ def bind_run(args, cfg, manifest):
         "base_model": str(base),
         "manifest": fingerprint(manifest),
         "model_config": checksum(base / "config.json"),
-        "config": {k: v for k, v in cfg.items() if k not in {"generation", "serve"}},
+        "config": {k: deepcopy(v) for k, v in cfg.items() if k not in {"generation", "serve", "chat"}},
     }
     record = run / "job.json"
     if record.exists():
-        if job != read(record):
+        saved = read(record)
+        if "schedule" not in saved["config"]:
+            # Resume pre-schedule runs only with the original single-pass contract.
+            for key in ("schedule", "tools", "evaluation", "execution"):
+                job["config"].pop(key, None)
+        if job != saved:
             raise ValueError("Changed dataset, model or parameters. Use a new run directory")
     elif args.action == "grpo":
         raise ValueError("Run SFT first")
@@ -96,7 +105,13 @@ def main():
     from generation.dataset import audit, cases
 
     cfg = read(CONFIG)
-    if args.action == "generate":
+    if args.action == "evaluate":
+        from evaluation.runner import replay_scores
+
+        report = replay_scores(
+            cases(args.panel), read(args.baseline), read(args.candidate), cfg["reward"]
+        )
+    elif args.action == "generate":
         from generation.build import build
 
         report = build(args.briefs, args.data, args.test, cfg, args.feedback)

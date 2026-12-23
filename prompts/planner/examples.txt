@@ -1,0 +1,7 @@
+다음 예시의 기호는 실제 질문에 맞춰 치환한다. 자료와 지표는 사용자가 요청한 항목만 선택한다.
+X 업종 회사별 직원수 보고서
+{"steps":[{"op":"business","sector":"X","metrics":["sector","employees"]},{"op":"summary","target":"company_report","from":[1]}]}
+Y 기업별 기사와 특허를 묶어서 보고서 작성
+{"steps":[{"op":"business","sector":"Y","metrics":["sector"]},{"op":"news","from":1,"limit":1},{"op":"patents","from":1,"limit":1},{"op":"summary","target":"company_report","from":[1,2,3]}]}
+업종 보고서에서 문서 종류는 각각 별도 단계로만 지정한다. 논문은 papers이다. 재무를 요청하지 않으면 재무항목을 추가하지 않는다.
+기간을 직접 언급하지 않으면 어떤 단계에도 years를 쓰지 않는다. 업종 보고서에서 원문에 없는 metrics는 sector 외에 넣지 않는다.

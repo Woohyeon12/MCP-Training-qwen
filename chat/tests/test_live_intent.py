@@ -1,19 +1,15 @@
 """Semantic contract tests using synthetic data unrelated to the comparison panel."""
 
 import sqlite3
-import sys
 import unittest
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "remote"), str(ROOT / "sources")]
-from live_engine import run
-from live_intent import compile_plan, planning_messages
-from live_ops import calculate
-from live_plan import decode
-from live_scope import calendar, Intent, search_field
-from live_verify import buckets, record_issues, validate_plan, verify_answer
-from local_data import Store, news_predicate
+from core.operations import calculate
+from core.planner import decode
+from serving.engine import run
+from serving.intent import compile_plan, planning_messages
+from serving.scope import Intent, calendar, search_field
+from serving.verify import buckets, record_issues, validate_plan, verify_answer
+from tools.store import Store, news_predicate
 
 
 def plan(q, *raw, previous=None):
@@ -29,7 +25,7 @@ class ContractTests(unittest.TestCase):
         )
 
     def test_article_count_change_is_not_an_indicator_value(self):
-        from live_plan import value_request
+        from core.planner import value_request
 
         self.assertFalse(value_request("해양 뉴스를 월별로 세 줘. 증감률도 구해줘"))
         self.assertTrue(value_request("해양 뉴스에서 어획량 증감률 추이를 찾아줘"))
@@ -87,10 +83,14 @@ class ContractTests(unittest.TestCase):
 
     def test_decision_time_does_not_follow_publication_date(self):
         import re
-        from news_values import announcements
+
+        from tools.news_values import announcements
 
         r = dict(title="통화 정책", date="2025-03-19", media="간행물", uid="abc", url="")
-        get = lambda body: list(announcements(dict(r, body=body), re.compile("기준금리"), "중앙은행"))
+
+        def get(body):
+            return list(announcements(dict(r, body=body), re.compile("기준금리"), "중앙은행"))
+
         self.assertFalse(get("2022년 중앙은행은 기준금리를 연 3.5%로 동결했다."))
         self.assertEqual(get("중앙은행은 기준금리를 연 3.5%로 동결했다.")[0]["value"], 3.5)
 
@@ -112,7 +112,8 @@ class CalendarTests(unittest.TestCase):
     def test_year_boundary(self):
         s = calendar("2016년 12월부터 2017년 3월까지")
         self.assertEqual(
-            buckets(dict(op="news_counts", by="month", **s)), {"2016-12", "2017-01", "2017-02", "2017-03"}
+            buckets(dict(op="news_counts", by="month", **s)),
+            {"2016-12", "2017-01", "2017-02", "2017-03"},
         )
 
     def test_nonconsecutive(self):
@@ -248,7 +249,9 @@ class ReaderTests(unittest.TestCase):
         self.assertIn("LOUD 모델", rows["rows"][0]["body"])
         self.assertIn("본문", rows["rows"][0]["basis"])
         self.assertEqual(rd("news_counts", dict(**args, by="year"))["rows"][0]["count"], 2)
-        self.assertEqual(rd("news", dict(term="모델", also=["loud"], field="all", logic="or"))["matched"], 2)
+        self.assertEqual(
+            rd("news", dict(term="모델", also=["loud"], field="all", logic="or"))["matched"], 2
+        )
         self.assertEqual(rd("news", dict(term="모델", exclude=["loud"], field="all"))["matched"], 0)
 
     def setUp(self):
@@ -278,7 +281,9 @@ class ReaderTests(unittest.TestCase):
         rd.sources = {"corpus": "now"}
         rd.meta = {"release": "example"}
         rd.ranges = {"papers": [1990, 2025]}
-        self.db.execute("CREATE TABLE papers(cn,year,title,keyword,abstract,affiliation,citations,origin)")
+        self.db.execute(
+            "CREATE TABLE papers(cn,year,title,keyword,abstract,affiliation,citations,origin)"
+        )
         self.db.executemany(
             "INSERT INTO papers VALUES(?,?,?,?,?,?,?,?)",
             [(str(n), 1991 + n, "수력", None, None, None, 90 if n < 2 else 0, "x") for n in range(27)],

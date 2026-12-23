@@ -1,12 +1,10 @@
 import json
-from pathlib import Path
-import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "remote"))
-from live_engine import run
-from live_ops import calculate
-from live_plan import validate, decode
+from core.operations import calculate
+from core.planner import decode
+from core.schema import validate
+from serving.engine import run
 
 
 class Tables(unittest.TestCase):
@@ -84,7 +82,14 @@ class Tables(unittest.TestCase):
     def test_limit_never_becomes_a_patent_number(self):
         q = "2023~2024년 풍력 특허와 뉴스 각 4개"
         docs = [
-            {"op": "patents", "term": "풍력", "number": 4, "limit": 4, "from": None, "years": [2023, 2024]},
+            {
+                "op": "patents",
+                "term": "풍력",
+                "number": 4,
+                "limit": 4,
+                "from": None,
+                "years": [2023, 2024],
+            },
             {"op": "news", "term": "풍력", "months": [1, 12], "limit": 4, "years": [2023, 2024]},
         ]
         plan = decode(json.dumps(dict(steps=docs)), question=q)
