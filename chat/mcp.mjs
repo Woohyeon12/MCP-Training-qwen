@@ -1,18 +1,11 @@
 import {sources} from './bridge/sources.mjs';
-import {chat, timeoutMs} from './bridge/config.mjs';
+import {timeoutMs} from './bridge/config.mjs';
+import {host, remote} from './ops/release.mjs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
-const host = process.env.KTL_SSH_HOST || chat.ssh.host;
-const service = process.env.KTL_CHAT_REMOTE_DIR || chat.ssh.remote_dir;
-const python = process.env.KTL_CHAT_REMOTE_PYTHON || chat.ssh.python;
 function sshProcess() {
-  if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(host) ||
-      ![service,python].every(value => /^\/[a-zA-Z0-9_./-]+$/.test(value))) {
-    throw new Error('SSH 별칭과 원격 절대 경로를 확인하세요.');
-  }
-  const remote = python + ' -B -u ' + service + '/live_stdio.py';
   return spawn('ssh', ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=12',
     '-o', 'ServerAliveInterval=25', '-o', 'ServerAliveCountMax=3', host, remote],
     { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -34,7 +27,7 @@ export class KtlMcp {
     child.stderr.setEncoding('utf8').on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-4000); });
     const ended = err => {
       if (this.proc !== child) return;
-      this.close(err || new Error('KTL 연결이 끊겼습니다. ' + diagnostic.split('\n').filter(s => /denied|timed out|not found|Error:/.test(s)).slice(-1).join('').slice(0,240)));
+      this.close(err || new Error('KTL 연결이 끊겼습니다. ' + diagnostic.split('\n').filter(s => /denied|timed out|not found|No such file|FAILED|checksum|Error:/.test(s)).slice(-1).join('').slice(0,240)));
     };
     child.once('error', ended);
     child.once('exit', () => ended());

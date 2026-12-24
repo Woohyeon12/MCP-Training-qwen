@@ -7,7 +7,7 @@
     "mode": "trajectory"
   },
   "chat": {
-    "port": 8765,
+    "port": 8766,
     "models": {
       "base": {"label": "기본 35B", "socket": "alpha.sock"},
       "grpo": {"label": "GRPO", "socket": "grpo.sock", "enabled": false}

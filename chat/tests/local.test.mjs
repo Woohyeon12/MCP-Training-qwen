@@ -5,7 +5,7 @@ import {catalog} from '../bridge/live.mjs';
 import {respond} from '../bridge/workflows.mjs';
 
 const tools=[
-  {name:'ktl_chat_status'}, {name:'ask_ktl_alpha'},
+  {name:'ktl_chat_status'}, {name:'ask_ktl_alpha'}, {name:'read_result_table'},
   {name:'demo',description:'기업 · 기업별 조회\n입력한 기업을 찾습니다.',inputSchema:{
     properties:{names:{type:'array'},limit:{type:'integer',default:3},month:{anyOf:[{type:'integer'},{type:'null'}]}},
     required:['names']}}

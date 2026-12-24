@@ -18,3 +18,17 @@ __pycache__/
 *.pt
 *.log
 /chat/remote/run/
+/chat/remote/releases/
+/chat/remote/mcp-current
+*.pem
+*.key
+*.p12
+*.pfx
+*.ndjson
+*.sqlite3*
+*.db-*
+*.xlsx
+*.parquet
+/archive/
+/outputs/
+/tmp/

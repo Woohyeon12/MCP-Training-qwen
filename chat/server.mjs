@@ -4,6 +4,7 @@ import {chat, enabledModel, timeoutMs} from './bridge/config.mjs';
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {KtlMcp} from './mcp.mjs';
+import {releaseId} from './ops/release.mjs';
 import {respond, retiredModel} from './bridge/workflows.mjs';
 import {workbook} from './bridge/workbook.mjs';
 
@@ -41,7 +42,7 @@ const server=http.createServer(async (req,res)=>{
       const bytes=await readFile(new URL('../web/'+name,import.meta.url));
       res.writeHead(200,{'Content-Type':kind+'; charset=utf-8'});return res.end(bytes);
     }
-    if(req.method==='GET'&&path==='/api/app')return json(res,200,{app:'ktl-mcp-chat',version:3,sourceMode:"local",answerRouting:true,active:running});
+    if(req.method==='GET'&&path==='/api/app')return json(res,200,{app:'ktl-mcp-chat',version:5,releaseId,sourceMode:"local",answerRouting:true,active:running});
     if(req.method==='GET'&&path==='/api/status'){
       const tools=await mcp.connect();
       const info=await mcp.call('ktl_chat_status');
@@ -51,7 +52,7 @@ const server=http.createServer(async (req,res)=>{
         const cycle=Number.isInteger(worker?.cycle)?' '+worker.cycle+'주기':'';
         return {id,label:chat.models[id].label+cycle,state:worker?.state,gpu:worker?.gpu};
       });
-      return json(res,200,{ok:true,host:'KTL',...info,models,catalog:catalog(tools)});
+      return json(res,200,{ok:true,host:'KTL',...info,releaseId,models,catalog:catalog(tools)});
     }
     if(path==='/api/workbook'&&req.method==='POST'){
       if(!/^application\/json\b/i.test(req.headers['content-type']||''))return json(res,415,{error:'JSON 본문이 필요합니다.'});

@@ -5,12 +5,18 @@ if (-not $PSBoundParameters.ContainsKey('Port')) {
     $Port = if ($env:KTL_CHAT_PORT) { [int]$env:KTL_CHAT_PORT } else { $config.chat.port }
 }
 $address = "http://127.0.0.1:$Port"
+$runtime = (Get-Command node.exe -ErrorAction Stop).Source
+$release = & $runtime (Join-Path $PSScriptRoot 'ops/release.mjs') id
+if ($LASTEXITCODE -ne 0 -or $release -notmatch '^[a-f0-9]{64}$') { throw 'Cannot identify the local release.' }
 function Test-KtlChat {
-    try { return (Invoke-RestMethod -Uri "$address/api/app" -TimeoutSec 2).app -eq 'ktl-mcp-chat' }
+    try { $app = Invoke-RestMethod -Uri "$address/api/app" -TimeoutSec 2 }
     catch { return $false }
+    if ($app.app -ne 'ktl-mcp-chat' -or $app.releaseId -ne $release) {
+        throw "Port $Port serves a different release or app. Verify this release on a separate port first."
+    }
+    return $true
 }
 if (-not (Test-KtlChat)) {
-    $runtime = (Get-Command node.exe -ErrorAction Stop).Source
     $env:KTL_CHAT_PORT = "$Port"
     $logDir = Join-Path ([IO.Path]::GetTempPath()) 'ktl-mcp-chat'
     [IO.Directory]::CreateDirectory($logDir) | Out-Null

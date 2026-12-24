@@ -51,6 +51,15 @@ ask(question, context?)
 
 ## 실행 준비
 
+실행 중인 학습의 상태와 비교 집계는 아래 명령으로 확인한다. `--run`을 생략하면 Docker의 `mcp.run` 라벨이 있는 실행 컨테이너를 찾는다. 해당 라벨은 실험 폴더의 절대 경로여야 한다. 라벨 이름은 `MCP_RUN_LABEL`로 지정한다. 선택 가능한 컨테이너가 없거나 여러 개이면 실행 폴더를 직접 지정한다.
+
+```bash
+python -B pipeline.py status --run private/run
+python -B pipeline.py status --run private/run --compare
+```
+
+웹 화면, VS Code와 `python pipeline.py mcp` 명령은 같은 PC 클라이언트를 쓴다. [배포와 연결 검사](chat/README.md#모델-연결)에서 원격 코드와 모델 연결을 먼저 확인한다. 상태 명령과 배포 명령은 학습을 시작하거나 중지하지 않는다.
+
 Python 3.12 기준이다. 학습 GPU와 MCP 클라이언트는 별도 환경으로 운영할 수 있다. 원본 질문, 문서, 정답, SQLite 파일, 모델과 어댑터는 각자 권한이 있는 환경에서 준비한다. 이 저장소에는 로컬 자료를 읽는 코드와 검증용 가상 사례만 포함한다.
 
 ```bash

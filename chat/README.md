@@ -22,17 +22,19 @@ python -m pip install XlsxWriter==3.2.9
 $env:KTL_LOCAL_PYTHON = (Get-Command python).Source
 $env:MCP_DATA_DIR = 'D:\mcp-data'
 $env:KTL_SSH_HOST = 'ktl'
+node chat/ops/release.mjs deploy
+node chat/ops/release.mjs verify
 node chat/server.mjs
 ```
 
-[로컬 화면](http://127.0.0.1:8765/)을 열거나 Windows에서 `MCP TEST.cmd`를 실행한다. `KTL_CHAT_PORT`로 Node 서버 포트를 바꿀 수 있다. `node chat/mcp.mjs`는 다른 MCP 클라이언트용 표준 입출력 진입점이다.
+[로컬 화면](http://127.0.0.1:8766/)을 열거나 Windows에서 `MCP TEST.cmd`를 실행한다. `KTL_CHAT_PORT`로 Node 서버 포트를 바꿀 수 있다. `node chat/mcp.mjs`는 다른 MCP 클라이언트용 표준 입출력 진입점이다.
 
 | 위치 | 설정 | 용도 |
 | --- | --- | --- |
 | PC | `MCP_DATA_DIR` | 색인과 수록 범위가 있는 `test.sqlite`. 기업 지표는 같은 폴더의 `companies.sqlite`와 재무 단위 검증 파일 `finance_checks.json`을 사용한다. |
 | PC | `MCP_FINANCE_CHECKS` | 단위 검증 파일을 별도 보관할 때 지정한다. |
 | PC | `KTL_SSH_HOST` | 비대화식 접속이 가능한 신뢰된 SSH 별칭. 기본값은 `ktl`이다. |
-| PC | `KTL_CHAT_REMOTE_DIR`, `KTL_CHAT_REMOTE_PYTHON` | 서버에 배치한 `chat/remote` 경로와 Python 실행 파일. 기본값은 각각 `/opt/mcp/chat/remote`, `/opt/mcp/.venv/bin/python`이다. |
+| PC | `KTL_CHAT_REMOTE_DIR`, `KTL_CHAT_REMOTE_PYTHON` | 서버의 배포 기준 폴더와 Python 실행 파일. 기본값은 각각 `/opt/mcp/chat/remote`, `/opt/mcp/.venv/bin/python`이다. |
 | 원격 | `KTL_BASE_MODEL` | 상주 모델과 같은 토크나이저 및 채팅 템플릿을 보관한 로컬 경로 |
 | 원격 | `KTL_CHAT_RESIDENT_DIR`, `KTL_CHAT_MODEL_ID` | 상주 추론 워커의 `alpha.sock` 디렉터리와 상태 응답의 `adapter` 식별자 |
 | 원격 | `KTL_EMBED_MODEL` | 유사도 검색용 BGE-M3 모델 디렉터리 |
@@ -44,7 +46,23 @@ node chat/server.mjs
 
 ### 모델 연결
 
-원격에는 같은 커밋의 저장소 전체를 배치한다. `chat/remote`가 루트의 설정과 공통 모듈을 불러온다. 실행 경로와 포트는 [model.json](../config/model.json)에서 설정한다.
+실행 경로와 포트는 [model.json](../config/model.json)에서 설정한다. 실제 SSH 별칭과 경로는 환경변수로 주입한다. `deploy`는 Python 코드, 설정과 프롬프트를 `KTL_CHAT_REMOTE_DIR/releases/<해시>`에 설치한다. 데이터, 모델, 워커 소켓은 포함하지 않는다. 기존 폴더와 내용이 다르면 중단한다.
+
+별도 포트에서 아래 순서로 점검한다. `/api/app`과 `/api/status`가 보고하는 `releaseId`가 `id`의 출력과 일치해야 한다. 도구 목록에는 질문 전송, 상태 확인, 저장한 표 읽기에 사용하는 내부 도구도 있다. 웹의 직접 조회 메뉴는 이 세 가지를 숨긴다.
+
+```powershell
+node chat/ops/release.mjs id
+.\chat\Start-McpTest.ps1 -Port 8786 -NoBrowser
+Invoke-RestMethod http://127.0.0.1:8786/api/app
+Invoke-RestMethod http://127.0.0.1:8786/api/status
+python -B pipeline.py mcp status
+python -B pipeline.py mcp tools
+python -B pipeline.py mcp ask '관심 분야의 관련 자료를 요약해 줘' --model base
+```
+
+검증한 후 `node chat/ops/release.mjs activate`를 실행하면 원격 운영 명령용 `mcp-current` 링크가 변경된다. 웹과 stdio는 PC 소스에서 계산한 해시의 배포본을 직접 사용한다. 웹 요청이 없을 때 해당 앱만 재시작한다. 재기동 후에는 기존 표를 다시 조회한다. 복원할 때는 이전 소스에서 같은 절차를 밟는다.
+
+VS Code에서는 저장소 루트의 [.vscode/mcp.json](../.vscode/mcp.json)을 사용한다. 직접 도구를 호출할 때는 `python -B pipeline.py mcp call 도구이름 --args '{}'` 형식으로 등록된 인수를 넘긴다.
 
 GRPO를 추가할 때는 원격의 `KTL_CHAT_GRPO_RUN`에 학습이 끝나 GRPO가 채택된 실행 폴더를 지정한다. 별도 추론 워커가 새 기본 모델에 [load_adapter(model)](remote/grpo_service.py)를 적용하고 반환된 가중치 식별자를 `grpo.sock` 상태에 게시해야 한다. 워커와 서버에서 동일한 채택 기록을 확인한 후 `chat.models.grpo.enabled`를 `true`로 설정한다. 앱은 학습을 시작하거나 실행 중인 워커를 교체하지 않는다.
 

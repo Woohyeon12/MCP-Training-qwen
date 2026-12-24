@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "mcp-research": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${workspaceFolder}/chat/mcp.mjs"]
+    }
+  }
+}

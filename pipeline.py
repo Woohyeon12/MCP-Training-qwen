@@ -15,6 +15,15 @@ def arguments():
     parser = argparse.ArgumentParser(description="MCP data, policy learning and serving")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("serve", help="Run the read-only stdio MCP server")
+    chat = actions.add_parser("mcp", help="Forward a request to the desktop MCP client")
+    chat.add_argument("argv", nargs=argparse.REMAINDER)
+    status = actions.add_parser(
+        "status",
+        help="Read progress from a run or one labeled container",
+        description="Without --run, read one mcp.run Docker label (override with MCP_RUN_LABEL).",
+    )
+    status.add_argument("--run", type=Path, help="Experiment directory (skips Docker discovery)")
+    status.add_argument("--compare", action="store_true", help="Include aggregate comparison scores")
     evaluation = actions.add_parser("evaluate", help="Compare two saved score files on frozen evidence")
     for flag in ("--panel", "--baseline", "--candidate"):
         evaluation.add_argument(flag, type=Path, required=True)
@@ -97,6 +106,18 @@ def fit(args, cfg, report):
 
 def main():
     args = arguments()
+    if args.action == "mcp":
+        result = subprocess.run(["node", "cli.mjs", *args.argv], cwd=HOME / "chat")
+        raise SystemExit(result.returncode)
+    if args.action == "status":
+        from training.status import status
+
+        try:
+            report = status(args.run, args.compare)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
+            raise SystemExit("Cannot read one run. Specify --run and check its status files.") from None
+        print(json.dumps(report, indent=2))
+        return
     if args.action == "serve":
         from serving.server import mcp
 
