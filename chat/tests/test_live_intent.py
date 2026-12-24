@@ -1,27 +1,23 @@
 """Semantic contract tests using synthetic data unrelated to the comparison panel."""
 
+import json
 import sqlite3
 import unittest
 
+from chat.tests.planner_fixture import plan
 from core.operations import calculate
-from core.planner import decode
+from core.schema import decode
 from serving.engine import run
-from serving.intent import compile_plan, planning_messages
+from serving.planner import messages
 from serving.scope import Intent, calendar, search_field
 from serving.verify import buckets, record_issues, validate_plan, verify_answer
 from tools.store import Store, news_predicate
 
 
-def plan(q, *raw, previous=None):
-    result = compile_plan(q, list(raw), previous)
-    validate_plan(q, result, previous)
-    return result
-
-
 class ContractTests(unittest.TestCase):
     def test_explicit_no_lookup_is_not_a_request_for_indicators(self):
         self.assertEqual(
-            plan("수치를 조회하지 말고 보고서 구성을 설명해줘", dict(op="answer")), [dict(op="answer")]
+            plan("수치를 조회하지 말고 보고서 구성을 설명해줘", {"route": "answer"}), [dict(op="answer")]
         )
 
     def test_article_count_change_is_not_an_indicator_value(self):
@@ -38,7 +34,8 @@ class ContractTests(unittest.TestCase):
             {"op": "stats", "from": 1, "key": "count"},
         ]
         self.assertEqual(
-            plan("2020년 철도 기사 월별 건수와 전월 대비 증감, 각각의 평균을 알려줘", *rows), rows
+            plan("2020년 철도 기사 월별 건수와 전월 대비 증감, 각각의 평균을 알려줘", {"steps": rows}),
+            rows,
         )
 
     def test_year_restriction_stays_on_one_source(self):
@@ -54,24 +51,35 @@ class ContractTests(unittest.TestCase):
             {"op": "compare", "from": 1},
             {"op": "rank", "from": 1, "key": "count", "k": 1},
         ]
-        result = plan("2017년 항공 기사 월별 건수와 최다 월, 전월 대비 증감을 보여줘", *raw)
-        self.assertEqual(result[0]["years"], [2017, 2017])
+        corrected = [dict(raw[0], years=[2017, 2017]), *raw[1:]]
+        result = plan(
+            "2017년 항공 기사 월별 건수와 최다 월, 전월 대비 증감을 보여줘",
+            {"steps": corrected},
+            rejected={"steps": raw},
+        )
+        self.assertEqual(result, corrected)
 
     def test_model_output_repaired_but_explicit_json_stays_strict(self):
-        bad = '{"steps":[{"op":"companies","names":["조해산업"]},{"op":"summary","from":1,"target":"companies"}]}'
+        company = dict(op="companies", names=["조해산업"])
+        bad = {"steps": [company, {"op": "summary", "from": 1, "target": "companies"}]}
         with self.assertRaises(ValueError):
-            decode(bad)
-        import json
-
-        self.assertEqual(
-            plan("조해산업의 등록 업종 표를 요약해 줘", *json.loads(bad)["steps"])[-1]["target"], "table"
-        )
+            decode(json.dumps(bad))
+        corrected = [company, {"op": "summary", "from": 1, "target": "table"}]
+        result = plan("조해산업의 등록 업종 표를 요약해 줘", {"steps": corrected}, rejected=bad)
+        self.assertEqual(result, corrected)
 
     def test_profile_does_not_need_a_stock_code_to_read_news(self):
+        company = dict(op="companies", names=["조해산업"])
         p = plan(
             "조해산업이 뭐 하는 회사인지 종합적으로 설명해줘",
-            dict(op="companies", names=["조해산업"]),
-            {"op": "summary", "from": 1, "target": "companies"},
+            {
+                "steps": [
+                    company,
+                    dict(op="news", term="조해산업", field="title", limit=10),
+                    {"op": "summary", "from": 2, "target": "articles"},
+                ]
+            },
+            rejected={"steps": [company, {"op": "summary", "from": 1, "target": "companies"}]},
         )
         self.assertEqual([s["op"] for s in p], ["companies", "news", "summary"])
         self.assertNotIn("from", p[1])
@@ -95,8 +103,11 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(get("중앙은행은 기준금리를 연 3.5%로 동결했다.")[0]["value"], 3.5)
 
     def test_prompt_has_no_planner_labels_or_model_identifier(self):
-        prompt = planning_messages("강수량 기사 월별 추이", {"news": ["2018-01-01", "2020-01-03"]})
+        ranges = {"news": ["2018-01-01", "2020-01-03"]}
+        prompt = messages("강수량 기사 월별 추이", {"ranges": ranges})
         self.assertEqual([t["role"] for t in prompt], ["system", "user"])
+        self.assertEqual(prompt[1]["content"], "강수량 기사 월별 추이")
+        self.assertIn("2018-01-01", prompt[0]["content"])
         self.assertNotIn("강수량", prompt[0]["content"])
         self.assertIn('"steps"', prompt[0]["content"])
 
@@ -121,10 +132,16 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(buckets(dict(op="news_counts", by="year", **row)), {"2009", "2019"})
 
     def test_independent_sources(self):
+        news, papers = dict(op="news", term="항만"), dict(op="papers", term="항만")
         p = plan(
             "2017년 항만 뉴스 5건, 2019년 항만 관련 논문 2편",
-            dict(op="news", term="항만"),
-            dict(op="papers", term="항만"),
+            {
+                "steps": [
+                    dict(news, years=[2017, 2017], limit=5),
+                    dict(papers, years=[2019, 2019], limit=2),
+                ]
+            },
+            rejected={"steps": [news, papers]},
         )
         self.assertEqual([(x["years"], x["limit"]) for x in p], [([2017, 2017], 5), ([2019, 2019], 2)])
 
@@ -159,13 +176,24 @@ class AggregationTests(unittest.TestCase):
             calculate(step, [dict(count=0)])
 
     def test_decrease_uses_absolute_delta(self):
+        counts = dict(op="news_counts", term="항공")
         p = plan(
             "2018년 항공 뉴스가 직전 달보다 가장 많이 줄어든 달",
-            dict(op="news_counts", term="항공"),
-            {"op": "rank", "from": 1, "key": "count"},
+            {
+                "steps": [
+                    dict(counts, by="month", years=[2018, 2018]),
+                    {"op": "compare", "from": 1},
+                    {"op": "filter", "from": 2, "key": "delta", "cmp": "lt", "value": 0},
+                    {"op": "rank", "from": 3, "key": "delta", "order": "asc", "k": 1},
+                ]
+            },
+            rejected={"steps": [counts, {"op": "rank", "from": 1, "key": "count"}]},
         )
         self.assertEqual([s["op"] for s in p], ["news_counts", "compare", "filter", "rank"])
         self.assertEqual((p[-1]["order"], p[-1]["key"]), ("asc", "delta"))
+        rows = [dict(period=f"2018-0{i}", count=n) for i, n in enumerate((8, 4, 1, 12), 1)]
+        result = run(p, lambda *_: dict(rows=rows, source="example", asof="now"))[1]
+        self.assertEqual([r["period"] for r in result["rows"]], ["2018-02"])
 
     def test_inclusive_threshold(self):
         for op, expected in [("이상", "ge"), ("이하", "le"), ("초과", "gt"), ("미만", "lt")]:
@@ -176,20 +204,52 @@ class AggregationTests(unittest.TestCase):
         prev = dict(
             rows=[dict(period="2017-09", count=1)],
             news_filter=dict(term="항만", years=[2017, 2017], field="title"),
+            sources=[],
         )
-        p = plan("그중 최근 기사 네 건", dict(op="previous"), previous=prev)
-        self.assertEqual(p, [dict(op="news", limit=4, **prev["news_filter"])])
-        p = plan("앞에서 본 표의 전년 대비 증감을 보여줘", dict(op="previous"), previous=prev)
+        first = dict(op="previous")
+        p = plan(
+            "그중 최근 기사 네 건",
+            {"steps": [first, {"op": "news", "from": 1, "limit": 4}]},
+            previous=prev,
+            rejected={"steps": [first]},
+        )
+        calls = []
+
+        def read(tool, args):
+            calls.append((tool, args))
+            return dict(rows=[], source="example", asof="now")
+
+        run(p, read, prev)
+        self.assertEqual(calls, [("news", dict(limit=4, months=[9, 9], **prev["news_filter"]))])
+        p = plan(
+            "앞에서 본 표의 전년 대비 증감을 보여줘",
+            {"steps": [first, {"op": "compare", "from": 1}]},
+            previous=prev,
+            rejected={"steps": [first]},
+        )
         self.assertEqual(p[1], {"op": "compare", "from": 1})
 
     def test_group_and_one_company(self):
         p = plan(
             "2015년 한빛 그룹 전체 출원 건수와 오름 단독 출원 건수",
-            dict(op="companies", names=["한빛 그룹", "오름"]),
-            {"op": "filings", "from": 1},
+            {
+                "steps": [
+                    dict(op="group_filings", group="한빛"),
+                    dict(op="companies", names=["오름"]),
+                    {"op": "filings", "from": 2},
+                ]
+            },
+            rejected={
+                "steps": [
+                    dict(op="companies", names=["한빛 그룹", "오름"]),
+                    {"op": "filings", "from": 1},
+                ]
+            },
         )
         self.assertEqual([s["op"] for s in p], ["group_filings", "companies", "filings"])
         self.assertEqual((p[0]["group"], p[1]["names"], p[2]["from"]), ("한빛", ["오름"], 2))
+        self.assertEqual(p[0]["years"], p[2]["years"])
+        self.assertEqual(p[2]["years"], [2015, 2015])
 
     def test_unavailable_column(self):
         with self.assertRaises(ValueError):
@@ -200,7 +260,12 @@ class AggregationTests(unittest.TestCase):
             )
 
     def test_empty_unsupported(self):
-        self.assertEqual(plan("실시간 현재가 조회", dict(op="answer"))[0]["op"], "clarify")
+        steps = plan(
+            "실시간 현재가 조회",
+            {"route": "clarify", "reason": "실시간 시세는 지원하지 않습니다."},
+            rejected={"route": "answer"},
+        )
+        self.assertEqual(steps[0]["op"], "clarify")
         with self.assertRaises(ValueError):
             decode('{"steps":[{"op":"patents","number":"2"}]}')
 

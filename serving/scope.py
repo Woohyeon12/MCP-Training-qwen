@@ -89,7 +89,11 @@ def calendar(text):
 
 def branches(text):
     """Bind independent year and size modifiers to document clauses, leaving common modifiers shared."""
-    expressions = re.split(r"[,，;]|(?<=건)이랑\s+|(?<=건)과\s+|(?<=편)과\s+|(?<=건)하고\s+", text)
+    expressions = re.split(
+        r"[,，;]|(?<=건)이랑\s+|(?<=건)과\s+|(?<=편)과\s+|(?<=건)하고\s+"
+        + rf"|(?<={DOC})\s*(?:와|과|및|하고|이랑)\s*(?=(?:19|20)\d{{2}}(?!\d))",
+        text,
+    )
     out = {}
     for part in expressions:
         domains = {DOMAINS[k] for k in re.findall(DOC, part)}
@@ -306,6 +310,17 @@ class Intent:
         self.narrative = self.narrative or self.content_compare
         self.annual_share = has("비중|점유율|차지.{0,5}비율")
         self.stat = has("평균|표준편차|중앙값|피인용.{0,6}(?:합계|총합)")
+        self.paper_sample = bool(
+            re.search(
+                r"표시(?:된|한)|화면|반환(?:된|한)|목록에\s*있는|표본|(?:최근|최신|상위|앞|하위)\s*"
+                + N
+                + r"\s*편|"
+                + N
+                + r"\s*편만",
+                self.clauses.get("papers", s),
+            )
+        )
+        self.group_filings = has("출원|특허") and has(r"(?:그룹|기업집단|계열사)\s*(?:전체|합산)")
         self.cap = amount(COUNT.search(s))
         self.terms = news_predicates(s)
         self.limit_filter = threshold(s)
@@ -349,9 +364,20 @@ class Intent:
             return {}
         part = self.clauses.get(domain, self.question)
         dates = calendar(part) or self.interval
+        if self.open_bound(domain):
+            dates = {k: v for k, v in dates.items() if k != "years"}
         if domain != "news":
             dates = {k: v for k, v in dates.items() if k == "years"}
         return dates
+
+    def open_bound(self, domain):
+        """Return the fixed endpoint of a one-sided document request."""
+        part = self.clauses.get(domain, self.question)
+        if domain in self.unbounded or len(re.findall(YEAR, part)) != 1:
+            return None
+        match = re.search(YEAR + r"\s*년(?:도)?\s*(이후|이전|부터|까지)", part)
+        if match:
+            return (0 if match[2] in ("이후", "부터") else 1), int(match[1])
 
     def size(self, op):
         if op in self.clauses:

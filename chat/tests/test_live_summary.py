@@ -4,24 +4,19 @@ import json
 import sqlite3
 import unittest
 
-from core.planner import decode
-from core.schema import validate
+from chat.tests.planner_fixture import plan as generated
+from core.schema import decode, validate
 from serving.engine import run
 from serving.planner import check as check_proposal
 from serving.summary import (
     document_messages,
     document_text,
     partial_articles,
-    prepare_summary,
     select_documents,
     summarize_documents,
     summarize_table,
 )
 from tools.store import Store
-
-
-def generated(question, *steps):
-    return prepare_summary(question, decode(json.dumps({"steps": steps}), question=question))
 
 
 def data(rows):
@@ -32,7 +27,11 @@ class PaperPlans(unittest.TestCase):
     def test_empty_options_are_not_identifiers(self):
         for marker in (False, True, 0, "", None):
             raw = dict(op="papers", term="소재", cn=marker, years=[], limit=5)
-            plan = generated("소재 논문", raw)
+            plan = generated(
+                "소재 논문",
+                {"steps": [dict(op="papers", term="소재", limit=5)]},
+                rejected={"steps": [raw]},
+            )
             self.assertEqual(plan, [dict(op="papers", term="소재", limit=5)])
             with self.assertRaises(ValueError):
                 decode(json.dumps(dict(steps=[raw])))
@@ -46,15 +45,18 @@ class PaperPlans(unittest.TestCase):
             dict(term="소재", years=[]),
         ):
             with self.assertRaises(ValueError):
-                generated("2020~2023년 소재 논문", dict(op="papers", **step))
+                generated("2020~2023년 소재 논문", {"steps": [dict(op="papers", **step)]})
+        paper = dict(op="papers", term="소재")
         self.assertEqual(
-            generated("소재 논문", dict(op="papers", term="소재", years=[2021, 2025])),
-            [dict(op="papers", term="소재")],
+            generated(
+                "소재 논문",
+                {"steps": [paper]},
+                rejected={"steps": [dict(paper, years=[2021, 2025])]},
+            ),
+            [paper],
         )
         self.assertEqual(
-            generated("2015년 소재 논문", dict(op="papers", term="소재", years=[2015, 2015]))[0][
-                "years"
-            ],
+            generated("2015년 소재 논문", {"steps": [dict(paper, years=[2015, 2015])]})[0]["years"],
             [2015, 2015],
         )
         with self.assertRaises(ValueError):
@@ -62,17 +64,24 @@ class PaperPlans(unittest.TestCase):
 
     def test_match_scope_for_short_titles(self):
         for name in ("재생에너지", "배터리", "금속 산화물"):
-            step = generated(name + " 논문", dict(op="papers", term=name, field="all"))[0]
+            topic = {"steps": [dict(op="papers", term=name, field="topic")]}
+            broad = {"steps": [dict(op="papers", term=name, field="all")]}
+            step = generated(name + " 논문", topic, rejected=broad)[0]
             self.assertEqual(step["field"], "topic")
-            step = generated(name + " 관련 논문", dict(op="papers", term=name, field="topic"))[0]
+            step = generated(name + " 관련 논문", broad, rejected=topic)[0]
             self.assertEqual(step["field"], "all")
 
     def test_linked_and_direct_documents(self):
-        steps = generated("연구소 관련 논문 요약", dict(op="papers", term="연구소"))
+        paper = dict(op="papers", term="연구소")
+        steps = generated(
+            "연구소 관련 논문 요약",
+            {"steps": [paper, {"op": "summary", "from": 1, "target": "papers"}]},
+            rejected={"steps": [paper]},
+        )
         self.assertEqual(steps[0]["field"], "all")
         self.assertEqual(steps[1], {"op": "summary", "from": 1, "target": "papers"})
         with self.assertRaises(ValueError):
-            generated("연구소 관련 논문 요약", dict(op="paper_count", years=[2010, 2020]))
+            generated("연구소 관련 논문 요약", {"steps": [dict(op="paper_count", years=[2010, 2020])]})
         calls = []
 
         def db(name, args):
@@ -133,7 +142,7 @@ class Comparison(unittest.TestCase):
         ]
 
     def test_parallel_evidence_and_references(self):
-        plan = generated("분석 관련 논문과 소재 관련 논문을 비교 요약", *self.steps)
+        plan = generated("분석 관련 논문과 소재 관련 논문을 비교 요약", {"steps": self.steps})
 
         def summarize(docs):
             self.assertEqual([d["subject"] for d in docs], ["분석"] * 4 + ["소재"] * 4)
@@ -195,13 +204,17 @@ class Comparison(unittest.TestCase):
             validate({"steps": self.steps[:2] + [{"op": "compare", "from": [1, 2]}]})
 
     def test_separate_summary_steps_can_be_coalesced(self):
-        plan = generated(
-            "분석과 소재 관련 논문을 각각 요약해서 비교",
+        separate = [
             self.steps[0],
             {"op": "summary", "target": "papers", "from": 1},
             self.steps[1],
             {"op": "summary", "target": "papers", "from": 3},
             {"op": "gap", "key": "summary", "from": [2, 4]},
+        ]
+        plan = generated(
+            "분석과 소재 관련 논문을 각각 요약해서 비교",
+            {"steps": self.steps},
+            rejected={"steps": separate},
         )
         self.assertEqual(plan, self.steps)
 
@@ -226,6 +239,7 @@ class MixedEvidence(unittest.TestCase):
     }
 
     def test_real_model_plan_shapes(self):
+        dated = "2021~2024년 에너지 논문과 2025년 에너지 뉴스를 근거로 연구 목표를 제안해줘"
         for raw in (
             [self.papers, self.news, dict(self.final, target="articles")],
             [
@@ -236,9 +250,9 @@ class MixedEvidence(unittest.TestCase):
             ],
             [self.news, {"op": "summary", "from": 1}, self.papers, {"op": "summary", "from": 3}],
         ):
-            self.assertEqual(
-                generated(self.request, *raw), [s for s in raw if s["op"] != "summary"] + [self.final]
-            )
+            expected = [s for s in raw if s["op"] != "summary"] + [self.final]
+            actual = generated(dated, {"steps": expected}, rejected={"steps": raw})
+            self.assertEqual(actual, expected)
         for raw in (
             [self.news, self.final],
             [self.papers, self.news, dict(self.final, target="articles")],
@@ -254,9 +268,10 @@ class MixedEvidence(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "news"):
                 check_proposal(self.request, dict(steps=raw), {})
         with self.assertRaises(ValueError):
-            generated(self.request, self.news, {"op": "summary", "from": 1})
+            generated(self.request, {"steps": [self.news, {"op": "summary", "from": 1}]})
         with self.assertRaises(ValueError):
-            generated(self.request, self.news, self.papers, dict(self.final, **{"from": [1, 9]}))
+            wrong = dict(self.final, **{"from": [1, 9]})
+            generated(self.request, {"steps": [self.news, self.papers, wrong]})
 
     def test_fused_versions_do_not_reach_the_writer(self):
         source = "ABC32세대ABC4E5세대 제품과 LiFePO4, 5G를 검토했다."
@@ -308,32 +323,65 @@ class ArticlePlans(unittest.TestCase):
         op="news_counts", term="풍력", years=[2024, 2024], months=[4, 9], field="all", by="month"
     )
     summary = {"op": "summary", "from": 1}
+    article = dict(op="news", term="풍력", years=[2024, 2024], months=[4, 9], field="all", limit=8)
 
     def test_counts_and_bodies_are_distinct(self):
         for q in ("풍력 뉴스의 내용요약", "집계가 아닌 풍력 기사 요약"):
-            plan = generated(q, self.counts, self.summary)
+            plan = generated(
+                q,
+                {"steps": [self.article, self.summary]},
+                rejected={"steps": [self.counts, self.summary]},
+            )
             self.assertEqual(
                 plan[0],
                 dict(op="news", term="풍력", years=[2024, 2024], months=[4, 9], field="all", limit=8),
             )
             self.assertEqual(plan[1]["target"], "articles")
-        self.assertEqual(generated("풍력 기사 집계", self.counts), [self.counts])
-        self.assertEqual(
-            generated("풍력 뉴스 건수 추이 요약", self.counts, self.summary)[1]["target"], "table"
+        self.assertEqual(generated("풍력 기사 집계", {"steps": [self.counts]}), [self.counts])
+        table = generated(
+            "풍력 뉴스 건수 추이 요약", {"steps": [self.counts, dict(self.summary, target="table")]}
         )
-        both = generated("풍력 뉴스 집계와 기사 내용 요약", self.counts, self.summary)
+        self.assertEqual(table[1]["target"], "table")
+        self.assertEqual(generated("풍력 기사 본문은 제외하고 건수 추이 요약", {"steps": table}), table)
+        rows = [dict(period="2024-04", count=12), dict(period="2024-05", count=7)]
+        result, _ = run(
+            table,
+            lambda *_: data(rows),
+            generate=lambda sample: " → ".join(str(row["count"]) for row in sample),
+        )
+        self.assertEqual(result["state"], "complete")
+        self.assertIn("12 → 7", [b.get("value") for b in result["blocks"]])
+        both = generated(
+            "풍력 뉴스 집계와 기사 내용 요약",
+            {"steps": [self.counts, self.article, {"op": "summary", "from": 2}]},
+            rejected={"steps": [self.counts, self.summary]},
+        )
         self.assertEqual([s["op"] for s in both], ["news_counts", "news", "summary"])
         self.assertEqual(both[-1]["from"], 2)
 
     def test_followup_and_selected_month(self):
         result, previous = run([self.counts], lambda *_: data([dict(period="2024-06", count=25)]))
         self.assertEqual(result["state"], "complete")
-        plan = prepare_summary("위 뉴스 내용 요약", [dict(op="previous"), self.summary], previous)
-        self.assertEqual(plan[0]["term"], "풍력")
-        self.assertEqual(plan[0]["months"], [4, 9])
+        first = dict(op="previous")
+        plan = generated(
+            "위 뉴스 내용 요약",
+            {
+                "steps": [
+                    first,
+                    {"op": "news", "from": 1, "limit": 8, "months": [4, 9], "years": [2024, 2024]},
+                    {"op": "summary", "from": 2},
+                ]
+            },
+            rejected={"steps": [first, self.summary]},
+            previous=previous,
+        )
+        self.assertEqual(plan[1], {**self.article, "from": 1})
+        self.assertEqual(plan[2]["target"], "articles")
         rank = {"op": "rank", "from": 1, "key": "count", "k": 1}
         steps = generated(
-            "풍력 뉴스가 최다인 달의 기사 내용 요약", self.counts, rank, {"op": "summary", "from": 2}
+            "풍력 뉴스가 최다인 달의 기사 내용 요약",
+            {"steps": [self.counts, rank, {**self.article, "from": 2}, {"op": "summary", "from": 3}]},
+            rejected={"steps": [self.counts, rank, {"op": "summary", "from": 2}]},
         )
         self.assertEqual(steps[2]["from"], 2)
 
@@ -394,7 +442,12 @@ class Evidence(unittest.TestCase):
         missing = dict(cn="D", title="제목만", abstract=None)
         rows = [self.paper, missing]
         self.assertEqual(select_documents(rows + [self.paper], "papers"), [self.paper])
-        steps = generated("광학 논문 요약", dict(op="papers", term="광학"))
+        source = dict(op="papers", term="광학")
+        steps = generated(
+            "광학 논문 요약",
+            {"steps": [source, {"op": "summary", "from": 1, "target": "papers"}]},
+            rejected={"steps": [source]},
+        )
         result, _ = run(steps, lambda *_: data(rows), generate=lambda docs: docs[0]["abstract"])
         self.assertEqual(result["state"], "complete")
         self.assertIn("초록 부족 1편 제외", result["blocks"][0]["title"])

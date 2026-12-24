@@ -3,11 +3,11 @@
 import json
 import unittest
 
+from chat.tests.planner_fixture import plan
 from core.planner import bind_summary
 from core.schema import validate
-from serving.business import plan, relevant
+from serving.business import relevant
 from serving.engine import run, table
-from serving.memory import analysis_plan
 from serving.planner import check as check_proposal
 from serving.planner import propose
 from serving.synthesis import (
@@ -17,6 +17,7 @@ from serving.synthesis import (
     render,
     select_documents,
     validate_answer,
+    wants_outlook,
     writer_input,
 )
 from serving.verify import validate_plan, verify_answer
@@ -227,30 +228,25 @@ class Synthesis(unittest.TestCase):
             "전망 빼고 수치만",
             "재무 표와 논문 목록을 순서대로 보여줘",
         ]:
-            self.assertIsNone(Request.parse(q, {}), q)
-        self.assertIsNone(
-            Request.parse("전망은 빼고 목록만 보여줘", {"response": {"mode": "synthesis"}})
-        )
-        self.assertIsNone(Request.parse("산업 전망 관련 뉴스 목록", {"response": {"mode": "synthesis"}}))
-        self.assertIsNone(
-            Request.parse("‘시장 전망’이 들어간 뉴스 3건", {"response": {"mode": "steps"}})
-        )
-        self.assertIsNotNone(Request.parse("기사를 각각 요약한 뒤 종합 의견을 줘", {}))
+            self.assertFalse(wants_outlook(q), q)
+        self.assertFalse(wants_outlook("전망은 빼고 목록만 보여줘"))
+        self.assertFalse(wants_outlook("산업 전망 관련 뉴스 목록"))
+        self.assertFalse(wants_outlook("‘시장 전망’이 들어간 뉴스 3건"))
+        self.assertTrue(wants_outlook("기사를 각각 요약한 뒤 전망을 알려줘"))
         self.assertFalse(relevant("뉴스에서 매출 증가율을 찾아줘", None))
         self.assertTrue(relevant("늘봄의 영업이익을 조사하고 기사 본문을 근거로 판단해줘", None))
 
     def test_model_determined_synthesis(self):
-        req = Request.parse(
-            "이 결과가 내 기획에 어떤 도움이 될까",
-            {"response": {"mode": "synthesis", "requirements": ["기획에 활용"]}},
-        )
-        self.assertEqual(req.requirements, ("기획에 활용",))
+        question = "이 결과가 내 기획에 어떤 도움이 될까"
+        steps = [
+            {"op": "previous"},
+            {"op": "filter", "from": 1, "key": "count", "cmp": "gt", "value": 2},
+            {"op": "summary", "from": [1, 2], "target": "synthesis"},
+        ]
+        req = Request.from_plan(question, steps)
+        self.assertEqual(req.requirements, (question,))
         self.assertFalse(req.outlook)
-        self.assertEqual(req.bind([{"op": "answer"}]), [{"op": "answer"}])
-        steps = req.bind(
-            [dict(op="previous"), {"op": "filter", "from": 1, "key": "count", "cmp": "gt", "value": 2}]
-        )
-        self.assertEqual(steps[-1]["from"], [1, 2])
+        self.assertIsNone(Request.from_plan(question, [{"op": "answer"}]))
         selected = validate({"steps": steps[:-1] + [dict(steps[-1], **{"from": [2]})]})
         from serving.engine import structure
 
@@ -270,14 +266,23 @@ class Synthesis(unittest.TestCase):
     def test_independent_terms_do_not_need_a_company_gap(self):
         q = "풍력과 수력 각각의 연도별 뉴스 건수를 비교해 줘"
         raw = [dict(op="news_counts", term=t, by="year") for t in ("풍력", "수력")]
-        steps = analysis_plan(q, raw + [{"op": "gap", "from": 1, "right": 2}], None)
+        with self.assertRaises(ValueError):
+            check_proposal(q, dict(steps=raw + [{"op": "gap", "from": 1}]), {})
+        invalid = raw + [{"op": "gap", "from": 1, "right": 2}]
+        replies = iter([invalid, raw])
+        timing = {"router_calls": 0}
+        steps, _, original = propose(
+            q, {}, None, "", lambda *_: json.dumps(dict(steps=next(replies))), timing
+        )
+        self.assertEqual(timing["router_calls"], 2)
+        self.assertEqual(original, raw)
         validate_plan(q, steps, None)
         self.assertEqual(
             [(s["term"], s["op"]) for s in steps], [("풍력", "news_counts"), ("수력", "news_counts")]
         )
 
     def test_source_codes_and_requested_outlook(self):
-        req = Request.parse("가격 변화를 보고 전망을 알려줘", {})
+        req = Request("가격 변화를 보고 전망을 알려줘", (), True)
         seen = {
             1: (1, {"year": 2022}, None),
             4: (2, dict(date="2024-01-02", excerpt="수요가 늘었다."), None),
@@ -298,10 +303,16 @@ class Synthesis(unittest.TestCase):
 
     def test_business_and_documents(self):
         q = "늘봄의 매출 추이에 따른 전망을 기사에서 어떻게 다루나"
-        request = Request.parse(q, {})
         self.assertTrue(relevant(q, None))
-        raw = [dict(op="business", names=["늘봄"], metrics=["news_total"])]
-        steps = request.bind(plan(q, raw, None, synthesis=True))
+        company = dict(op="business", names=["늘봄"], metrics=["sales"], series="statement")
+        news = {"op": "news", "from": 1}
+        summary = {"op": "summary", "from": [1, 2], "target": "synthesis"}
+        steps = plan(
+            q,
+            dict(steps=[company, news, summary], outlook=True),
+            rejected=dict(steps=[dict(company, metrics=["news_total"]), news, summary]),
+        )
+        request = Request.from_plan(q, steps, outlook=True)
         self.assertEqual(steps[0]["metrics"], ["sales"])
         self.assertEqual(steps[-1]["from"], [1, 2])
         self.assertEqual(steps[1]["op"], "news")
@@ -309,7 +320,7 @@ class Synthesis(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_plan(
                 q,
-                request.bind([dict(op="companies", names=["늘봄"]), dict(op="news", term="늘봄")]),
+                [dict(op="companies", names=["늘봄"]), dict(op="news", term="늘봄"), summary],
                 None,
             )
 
@@ -367,7 +378,7 @@ class Synthesis(unittest.TestCase):
         self.assertTrue(any(b["title"] == "조건부 전망" for b in a["blocks"]))
 
     def test_reject_unsupported_claims(self):
-        req = Request.parse("근거를 종합해줘", {})
+        req = Request("근거를 종합해줘", (), False)
         evidence = {1: (1, dict(year=2022), None), 2: (2, dict(year=2023), None)}
         item = dict(text="매출 증가", refs=[1])
         for bad in (

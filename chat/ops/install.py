@@ -1,4 +1,5 @@
 """Install one read-only source release, independently of data, workers and running jobs."""
+
 import json
 import re
 import sys
@@ -12,8 +13,14 @@ ALLOWED = re.compile(
     r"|config/(?:model|tools|execution|training|evaluation)\.json"
     r"|prompts/(?:[a-z_]+/)*[a-z_]+\.txt"
 )
-REQUIRED = {"chat/remote/live_stdio.py", "chat/remote/live_mcp.py", "settings.py",
-            "pipeline.py", "training/status.py", "config/model.json"}
+REQUIRED = {
+    "chat/remote/live_stdio.py",
+    "chat/remote/live_mcp.py",
+    "settings.py",
+    "pipeline.py",
+    "training/status.py",
+    "config/model.json",
+}
 
 
 def parse_manifest(text, identity):

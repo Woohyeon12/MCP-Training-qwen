@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {bundle, releaseId, remote} from '../ops/release.mjs';
+import {appIdentity, bundle, releaseId, remote} from '../ops/release.mjs';
 import {run} from '../cli.mjs';
 
 test('the web client pins the shared remote code and excludes run data', () => {
@@ -22,6 +23,23 @@ test('the web client pins the shared remote code and excludes run data', () => {
   assert.ok(remote.includes('sha256sum --strict --quiet --check'));
   const config = JSON.parse(readFileSync(new URL('../../.vscode/mcp.json', import.meta.url)));
   assert.match(config.servers['mcp-research'].args[0], /\/chat\/mcp\.mjs$/);
+});
+
+test('PC edits invalidate process reuse without changing the remote release', () => {
+  const cliId = execFileSync(process.execPath, ['ops/release.mjs', 'app-id'], {
+    cwd: new URL('../', import.meta.url), encoding: 'utf8',
+  }).trim();
+  assert.equal(cliId, appIdentity());
+  const {files} = bundle();
+  for (const path of ['chat/server.mjs', 'chat/mcp.mjs', 'chat/bridge/workflows.mjs',
+    'chat/sources/local_data.py', 'web/dialogue.mjs']) {
+    assert.ok(!(path in files), path);
+    const changed = appIdentity(url => {
+      const text = readFileSync(url, 'utf8').replaceAll('\r\n', '\n');
+      return url.pathname.endsWith('/' + path) ? text + '\n' : text;
+    });
+    assert.notEqual(changed, cliId, path);
+  }
 });
 
 test('CLI queries use the web client argument and result checks', async () => {

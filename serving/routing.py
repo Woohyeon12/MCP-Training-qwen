@@ -5,7 +5,7 @@ from core.trajectory import Session
 from core.validator import Fault
 from serving.evidence import Lookup
 from serving.planner import check, propose
-from serving.synthesis import OUTLOOK
+from serving.synthesis import wants_outlook
 from settings import EXECUTION
 
 
@@ -47,5 +47,5 @@ def route(question, previous, compare_term, mode, reader, decide, metrics, selec
             steps = session.ordered()
             check(question, {"steps": steps}, {}, previous, compare_term)
             metrics.update(plan_source="trajectory", proposed_ops=[s["op"] for s in steps])
-            return steps, bool(OUTLOOK.search(question))
+            return steps, wants_outlook(question)
     raise ValueError("작업 종료를 확인하지 못했습니다.")

@@ -4,10 +4,11 @@ import {chat, enabledModel, timeoutMs} from './bridge/config.mjs';
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {KtlMcp} from './mcp.mjs';
-import {releaseId} from './ops/release.mjs';
+import {appIdentity, releaseId} from './ops/release.mjs';
 import {respond, retiredModel} from './bridge/workflows.mjs';
 import {workbook} from './bridge/workbook.mjs';
 
+const appId=appIdentity();
 const port=Number(process.env.KTL_CHAT_PORT||chat.port);
 const host='127.0.0.1', authority=host+':'+port, origin='http://'+authority;
 const mcp=new KtlMcp();
@@ -42,7 +43,7 @@ const server=http.createServer(async (req,res)=>{
       const bytes=await readFile(new URL('../web/'+name,import.meta.url));
       res.writeHead(200,{'Content-Type':kind+'; charset=utf-8'});return res.end(bytes);
     }
-    if(req.method==='GET'&&path==='/api/app')return json(res,200,{app:'ktl-mcp-chat',version:5,releaseId,sourceMode:"local",answerRouting:true,active:running});
+    if(req.method==='GET'&&path==='/api/app')return json(res,200,{app:'ktl-mcp-chat',version:5,appId,releaseId,sourceMode:"local",answerRouting:true,active:running});
     if(req.method==='GET'&&path==='/api/status'){
       const tools=await mcp.connect();
       const info=await mcp.call('ktl_chat_status');

@@ -48,10 +48,13 @@ node chat/server.mjs
 
 실행 경로와 포트는 [model.json](../config/model.json)에서 설정한다. 실제 SSH 별칭과 경로는 환경변수로 주입한다. `deploy`는 Python 코드, 설정과 프롬프트를 `KTL_CHAT_REMOTE_DIR/releases/<해시>`에 설치한다. 데이터, 모델, 워커 소켓은 포함하지 않는다. 기존 폴더와 내용이 다르면 중단한다.
 
-별도 포트에서 아래 순서로 점검한다. `/api/app`과 `/api/status`가 보고하는 `releaseId`가 `id`의 출력과 일치해야 한다. 도구 목록에는 질문 전송, 상태 확인, 저장한 표 읽기에 사용하는 내부 도구도 있다. 웹의 직접 조회 메뉴는 이 세 가지를 숨긴다.
+별도 포트에서 아래 순서로 점검한다. `/api/app`과 `/api/status`의 `releaseId`는 원격 배포본을 식별하며 `id`의 출력과 일치해야 한다. `/api/app`의 `appId`는 PC에서 불러온 코드까지 포함하며 `app-id`의 출력과 일치해야 한다. 시작 스크립트는 `appId`가 다르거나 없는 기존 프로세스를 재사용하지 않는다.
+
+도구 목록에는 질문 전송, 상태 확인, 저장한 표 읽기에 사용하는 내부 도구도 있다. 웹의 직접 조회 메뉴는 이 세 가지를 숨긴다.
 
 ```powershell
 node chat/ops/release.mjs id
+node chat/ops/release.mjs app-id
 .\chat\Start-McpTest.ps1 -Port 8786 -NoBrowser
 Invoke-RestMethod http://127.0.0.1:8786/api/app
 Invoke-RestMethod http://127.0.0.1:8786/api/status

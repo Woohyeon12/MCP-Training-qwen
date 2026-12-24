@@ -5,7 +5,6 @@ import re
 import unicodedata
 
 from core.operations import BUSINESS
-from core.schema import validate
 from serving.scope import Intent
 from settings import EXECUTION
 from settings import prompt as load_prompt
@@ -13,14 +12,8 @@ from settings import prompt as load_prompt
 MAX_DOCUMENTS = EXECUTION["max_documents"]
 NEWS_FIELDS = ("term", "field", "years", "months", "window", "year_set", "logic", "also", "exclude")
 ARTICLE_GUIDE = load_prompt("summary/article_guide").rstrip()
-
-
 PAPER_GUIDE = load_prompt("summary/paper_guide").rstrip()
-
-
 COMPARISON_GUIDE = load_prompt("summary/comparison_guide").rstrip()
-
-
 MIXED_GUIDE = load_prompt("summary/mixed_guide").rstrip()
 
 
@@ -30,106 +23,6 @@ def news_filter(trace):
     if len(queries) == 1 and queries[0]["args"].get("term") and not queries[0]["args"].get("entity"):
         return {k: queries[0]["args"][k] for k in NEWS_FIELDS if k in queries[0]["args"]}
     return None
-
-
-def _is_document(step, previous):
-    op = step["op"]
-    return (
-        op == "news"
-        or (op == "similar" and step.get("domain") == "news")
-        or (op == "previous" and previous and any("body" in r for r in previous["rows"]))
-    )
-
-
-def prepare_news(question, steps, previous=None):
-    """Repair a type mismatch without extracting or substituting any company names."""
-    summary = steps[-1] if steps[-1]["op"] == "summary" else None
-    compact = re.sub(r"\s+", "", unicodedata.normalize("NFKC", question))
-    subject = re.search(r"뉴스|기사|보도", compact)
-    request = re.search(r"요약|정리|간추|요점|핵심내용", compact)
-    prior = (previous or {}).get("news_filter")
-    if not (summary or request) or not (subject or prior or (summary or {}).get("target") == "articles"):
-        return steps
-    # A request for a table summary is distinct from a summary of the events in the articles.
-    explicit = re.search(
-        r"(뉴스|기사|보도)(들)?(의|에나온)?(내용|본문|핵심|이슈|사건)|기사들?을요약", compact
-    )
-    quantity = re.search(r"건수|집계|추이|증감|빈도|통계|기사수|뉴스수|보도량|기사량|추세", compact)
-    negate = re.search(r"(집계|건수|통계|추이)(가|이|는|은)?(아니|아닌|말고|빼고|제외)", compact)
-    if quantity and not (explicit or negate or (summary or {}).get("target") == "articles"):
-        if summary and (prior or any(s["op"] == "news_counts" for s in steps)):
-            return steps[:-1] + [dict(summary, target="table")]
-        return steps
-    if not subject and not explicit and not (summary or {}).get("target") == "articles":
-        if prior and summary and not re.search(r"본문|내용|핵심|사건", compact):
-            return steps[:-1] + [dict(summary, target="table")]
-        if not prior:
-            return steps
-    ops = list(steps[:-1] if summary else steps)
-    docs = [i for i, step in enumerate(ops, 1) if _is_document(step, previous)]
-    counts = [i for i, step in enumerate(ops, 1) if step["op"] == "news_counts"]
-    if docs:
-        idx = summary["from"] if summary and summary["from"] in docs else docs[-1]
-        if summary and summary["from"] > idx and ops[summary["from"] - 1]["op"] in ("filter", "rank"):
-            idx = summary["from"]
-    elif len(counts) == 1:
-        n = counts[0]
-        source = ops[n - 1]
-        articles = {k: source[k] for k in (*NEWS_FIELDS, "from") if k in source}
-        articles.update(op="news", limit=MAX_DOCUMENTS)
-        if len(ops) == n and (not quantity or negate):
-            ops[-1] = articles
-        else:
-            if len(ops) > n:
-                if not articles.get("term") or ops[-1]["op"] not in ("rank", "filter"):
-                    raise ValueError("기사 내용을 요약하려면 조회 조건에 맞는 news 단계를 명시하세요.")
-                articles["from"] = len(ops)
-            ops.append(articles)
-        idx = len(ops)
-    elif prior and len(ops) == 1 and ops[0]["op"] == "previous":
-        ops = [dict(op="news", **prior, limit=MAX_DOCUMENTS)]
-        idx = 1
-    else:
-        if explicit or (summary or {}).get("target") == "articles" or counts:
-            raise ValueError("기사 본문을 읽는 news와 그 결과를 참조하는 summary가 필요합니다.")
-        return steps
-    return validate({"steps": ops + [{"op": "summary", "from": idx, "target": "articles"}]})
-
-
-def prepare_summary(question, steps, previous=None):
-    """A document summary must reference a document step, never a table of totals."""
-    compact = compact_text(question)
-    summary = steps[-1] if steps[-1]["op"] == "summary" else None
-    if any(s["op"] in {"news_values", "paper_companies"} for s in steps):
-        return steps
-    if summary and isinstance(summary["from"], list):
-        return steps
-    body = steps[:-1] if summary else steps
-    indices = [
-        i
-        for i, s in enumerate(body, 1)
-        if s["op"] in {"papers", "related"}
-        or (s["op"] == "similar" and s["domain"] == "paper")
-        or (s["op"] == "previous" and previous and any("cn" in r for r in previous["rows"]))
-    ]
-    wants_papers = (summary or {}).get("target") == "papers" or (
-        "논문" in compact
-        and not re.search(r"뉴스|기사|보도", compact)
-        and re.search(r"요약|정리|간추|핵심내용", compact)
-        and not re.search(r"통계|논문수|추이|증감|건수|편수|피인용수", compact)
-    )
-    if wants_papers:
-        if not indices:
-            raise ValueError(
-                "논문 요약에는 papers로 초록을 조회하고 summary target=papers로 연결하세요."
-            )
-        index = summary["from"] if summary else indices[-1]
-        if index not in indices and body[index - 1]["op"] not in ("filter", "rank"):
-            raise ValueError("논문 내용은 논문 표를 참조하세요.")
-        return validate({"steps": body + [{"op": "summary", "from": index, "target": "papers"}]})
-    if indices and not re.search(r"뉴스|기사|보도", compact):
-        return steps
-    return prepare_news(question, steps, previous)
 
 
 def compact_text(value):

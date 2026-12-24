@@ -5,7 +5,7 @@ import sqlite3
 import unittest
 from unittest.mock import patch
 
-from core.planner import decode
+from chat.tests.planner_fixture import plan
 from core.schema import validate
 from generation.dataset import freeze
 from serving.engine import run
@@ -29,10 +29,10 @@ class ReportedValues(unittest.TestCase):
         )
 
     def test_counts_are_not_observations(self):
-        raw = '{"steps":[{"op":"news_counts","term":"운임"}]}'
-        with self.assertRaises(ValueError):
-            decode(raw, question="언급 횟수 말고 운임의 추이")
-        self.assertEqual(decode(raw, question="운임 기사 수 증가율")[0]["op"], "news_counts")
+        proposal = {"steps": [{"op": "news_counts", "term": "운임"}]}
+        with self.assertRaisesRegex(ValueError, "news_values"):
+            plan("언급 횟수 말고 운임의 추이", proposal)
+        self.assertEqual(plan("운임 기사 수 증가율", proposal), proposal["steps"])
         for s in [
             dict(self.step, measure="xx"),
             dict(self.step, field="title"),
@@ -41,15 +41,15 @@ class ReportedValues(unittest.TestCase):
             self.assertRaises(ValueError, validate, {"steps": [s]})
 
     def test_change_word_and_time_grain_are_separate(self):
-        raw = '{"steps":[{"op":"news_values","term":"물동량 증가율","measure":"change","by":"month"}]}'
-        plan = decode(raw, question="기사에서 물동량 증가율의 월별 추이를 찾아줘")
-        self.assertEqual(plan, [dict(self.step, by="month")])
+        raw = dict(self.step, term="물동량 증가율", by="month")
+        steps = plan("기사에서 물동량 증가율의 월별 추이를 찾아줘", {"steps": [raw]})
+        self.assertEqual(steps, [dict(self.step, by="month")])
         self.article("2월 물동량은 전년 대비 –7.1%를 기록했다.")
         self.article("작년 물동량은 전년 대비 1.2% 늘었다.")
         self.article("1월 1~20일 물동량은 전년 동기 대비 5% 증가했다.")
-        rows, _ = collect(self.db, plan[0])
+        rows, _ = collect(self.db, steps[0])
         self.assertEqual(len(rows), 1)
-        selected, _ = series('{"metric":"물동량 전년 대비 증감률","ids":[1]}', rows, plan[0])
+        selected, _ = series('{"metric":"물동량 전년 대비 증감률","ids":[1]}', rows, steps[0])
         self.assertEqual([(r["period"], r["value"]) for r in selected], [("2025-02", -7.1)])
         self.assertRaises(ValueError, validate, dict(steps=[dict(self.step, by="week")]))
 

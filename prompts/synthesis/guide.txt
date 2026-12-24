@@ -1,6 +1,0 @@
-기존 steps와 함께 최상위에 response를 넣는다. 기본은 {"mode":"steps"}.
-단순 조회·계산·순위·목록, 각각의 요약, 순서대로 보여 달라는 요청은 steps로 실행하고 종합 결론을 덧붙이지 않는다.
-여러 사실을 연결해 의미·원인·전망·제안·종합 판단을 요청하면
-"response":{"mode":"synthesis","requirements":["사용자가 실제로 요청한 산출물 한 가지씩"],"outlook":false}.
-향후 전망도 직접 요구한 경우만 outlook을 true로 한다. requirements에 수치나 결론을 추측해 쓰지 않는다.
-synthesis에서는 근거를 얻을 조회와 연산만 steps에 순서대로 적는다. 원문 내용이 필요하면 건수 집계만 하지 말고 문서도 조회한다.

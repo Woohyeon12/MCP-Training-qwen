@@ -29,15 +29,32 @@ export function bundle() {
     const name = entry.replaceAll('\\', '/');
     if (/^(?:[a-z_]+\/)*[a-z_]+\.txt$/.test(name)) paths.push('prompts/' + name);
   }
+  return pack(paths);
+}
+
+function pack(paths, read = source) {
   const files = {};
   const manifest = paths.sort().map(name => {
-    files[name] = source(new URL(name, root));
+    files[name] = read(new URL(name, root));
     return sha(files[name]) + '  ' + name + '\n';
   }).join('');
   return {id: sha(manifest), manifest, files};
 }
 
 export const releaseId = bundle().id;
+
+// A running PC process also caches JS imports and the local SQLite worker.
+export function appIdentity(read = source) {
+  const paths = ['chat/server.mjs', 'chat/mcp.mjs', 'chat/ops/release.mjs',
+    'web/dialogue.mjs', 'web/insights.mjs', 'web/presentation.mjs'];
+  for (const [dir, ext] of [['chat/bridge', '.mjs'], ['chat/sources', '.py']]) {
+    for (const name of readdirSync(new URL(dir + '/', root))) {
+      if (name.endsWith(ext)) paths.push(dir + '/' + name);
+    }
+  }
+  return sha(releaseId + pack(paths, read).id);
+}
+
 const directory = service + '/releases/' + releaseId;
 export const remote = [
   'cd ' + directory,
@@ -61,6 +78,7 @@ function publish(action) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const action = process.argv[2];
   if (action === 'id') console.log(releaseId);
+  else if (action === 'app-id') console.log(appIdentity());
   else if (['deploy', 'verify', 'activate'].includes(action)) publish(action);
-  else throw Error('usage: node chat/ops/release.mjs id|deploy|verify|activate');
+  else throw Error('usage: node chat/ops/release.mjs id|app-id|deploy|verify|activate');
 }

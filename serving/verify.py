@@ -22,6 +22,21 @@ SCHEMAS = {
 }
 
 
+def check_excerpt_fields(question, summary, columns):
+    """A summary needs the selected text itself, even if an earlier step read it."""
+    refs = summary["from"] if isinstance(summary["from"], list) else [summary["from"]]
+    if summary.get("target") == "recap" or any(ref not in columns for ref in refs):
+        return
+    fields = set().union(*(columns[ref] for ref in refs))
+    for kind, field in (("뉴스|기사", "body"), ("논문", "abstract")):
+        pattern = (
+            rf"(?:{kind})(?:들)?(?:의|을|를)?\s*(?:내용|본문|원문|초록|요약)"
+            r"(?!(?:은|는|을|를)?\s*(?:제외|빼고|말고|없이))"
+        )
+        if field not in fields and re.search(pattern, question):
+            raise ValueError(f"요약에 필요한 {field} 열이 있는 원문 표를 참조하세요.")
+
+
 def validate_plan(question, steps, previous):
     req = Intent(question)
     ops = {s["op"] for s in steps}
@@ -35,7 +50,9 @@ def validate_plan(question, steps, previous):
         raise ValueError("자료 조회 질문에는 원천 조회 단계가 필요합니다.")
     if ops == {"news_values"} or "answer" in ops:
         return
-    if re.search("기업별|회사별|보고서|리포트|종합", question) and "previous" not in ops:
+    if (
+        "business" in ops or re.search("기업별|회사별|보고서|리포트|종합", question)
+    ) and "previous" not in ops:
         metrics = {k for s in steps if s["op"] == "business" for k in s["metrics"]}
         for pattern, key, domains in (
             ("논문", "paper_total", {"papers", "paper_count", "paper_companies", "related"}),
@@ -103,7 +120,7 @@ def validate_plan(question, steps, previous):
         raise ValueError("요청한 통계 계산이 빠졌습니다.")
     if req.join and len(ops & {"paper_count", "patent_count"}) == 2 and "join" not in ops:
         raise ValueError("두 기간 표의 공통 열을 지정하세요.")
-    if req.narrative and "summary" not in ops and ops & {"news", "papers", "news_counts"}:
+    if req.narrative and "summary" not in ops and ops & {"news", "papers", "news_counts", "paper_count"}:
         raise ValueError("요청한 설명에 필요한 근거 조회와 요약을 포함하세요.")
     if req.terms and not any(all(s.get(k) == v for k, v in req.terms.items()) for s in steps):
         raise ValueError("포함·제외할 검색어를 한 문서에 적용하세요.")
@@ -118,6 +135,7 @@ def validate_plan(question, steps, previous):
             columns[i] = set(previous["rows"][0])
             continue
         if op == "summary":
+            check_excerpt_fields(question, s, columns)
             continue
         if op == "business":
             columns[i] = {"code", "company", "size_code", "year", *s["metrics"]}
@@ -169,6 +187,13 @@ def validate_plan(question, steps, previous):
             ):
                 raise ValueError(f"{i}단계에 다른 자료의 기간을 적용하지 마세요.")
             wanted = req.scope(op)
+            if boundary := req.open_bound(domain):
+                side, year = boundary
+                span = s.get("years", [])
+                if len(span) != 2 or span[side] != year or span[0] == span[1]:
+                    raise ValueError(
+                        f"{i}단계의 기간을 한 해로 좁히지 말고 질문의 기준 연도와 수록 범위를 반영하세요."
+                    )
             if requested and not req.clauses and s.get("years") and not s.get("from"):
                 lo, hi = s["years"]
                 actual = set(s.get("year_set", range(lo, hi + 1)))
@@ -184,16 +209,35 @@ def validate_plan(question, steps, previous):
             if (
                 field
                 and s.get("field") != field
-                and len(ops & {"news", "papers", "patents"}) == 1
-                and not s.get("from")
+                and (op in req.clauses or len(ops & {"news", "papers", "patents"}) == 1)
             ):
                 raise ValueError(f"{i}단계의 검색 범위는 {field}입니다.")
+            if op == "papers" and not s.get("from") and not previous:
+                if "years" in s and not req.interval and not req.latest:
+                    raise ValueError("질문에 없는 논문 발행 기간을 추가하지 마세요.")
+                bare_topic = re.sub(r"\s+", "", s["term"] + "논문")
+                if (
+                    re.sub(r"\s+", "", question).rstrip("?.") == bare_topic
+                    and s.get("field", "topic") != "topic"
+                ):
+                    raise ValueError(
+                        "단순 논문 주제 검색은 제목과 키워드 범위인 field=topic을 사용하세요."
+                    )
+        if op == "news" and s.get("from") and (size := requested_articles(question)):
+            if s.get("limit") != size:
+                raise ValueError(f"{i}단계 news에 요청한 기사 수 limit={size}를 적용하세요.")
         if op in ("related", "patents", "news", "papers"):
             for key in ("number", "uid", "cn"):
                 if s.get(key) and s[key] not in question:
                     raise ValueError("질문에 없는 문서 번호를 사용하지 마세요.")
     if any(covered != requested for covered in split_years.values()):
         raise ValueError("비교하는 각 자료에 필요한 기간을 모두 포함하세요.")
+
+
+def requested_articles(question):
+    """Bind an article limit to its noun, not an earlier company rank or patent threshold."""
+    match = re.search(r"(?:기사|뉴스)(?:를|는|만)?\s*(?:최신|최근)?\s*" + COUNT.pattern, question)
+    return amount(match)
 
 
 def buckets(step):

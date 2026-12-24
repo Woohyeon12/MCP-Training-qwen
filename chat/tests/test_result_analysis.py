@@ -2,8 +2,10 @@ import json
 import unittest
 
 from serving.cache import REPORTS, ResultCache
+from serving.context import TurnContext
 from serving.engine import run
-from serving.memory import analysis_plan, continuation, remember
+from serving.memory import remember
+from serving.planner import check, propose
 from serving.scope import Intent
 from serving.summary import (
     _sentences,
@@ -109,16 +111,22 @@ class Safety(unittest.TestCase):
             {"op": "companies", "names": ["가", "나"]},
             {"op": "filings", "from": 1, "years": [2021, 2024]},
             {"op": "gap", "from": 2},
-            {"op": "filter", "from": 3, "key": "gap", "cmp": "ge", "value": 500},
-            {"op": "rank", "from": 4, "key": "gap", "k": 1},
-            {"op": "news", "from": 5, "term": "풍력", "limit": 10},
+            {"op": "filter", "from": 3, "key": "gap", "cmp": "ge", "value": 12500},
+            {"op": "rank", "from": 4, "key": "gap", "k": 1, "order": "asc"},
+            {"op": "news", "from": 5, "term": "풍력", "limit": 3, "field": "title"},
             {"op": "summary", "from": 6, "target": "articles"},
         ]
-        plan = analysis_plan(question, steps, None)
-        self.assertEqual(
-            (plan[3]["value"], plan[4]["order"], plan[5]["limit"], plan[5]["field"]),
-            (12500, "asc", 3, "title"),
-        )
+        self.assertEqual(check(question, dict(steps=steps), {}), steps)
+        for index, change in (
+            (3, dict(value=500)),
+            (4, dict(order="desc")),
+            (5, dict(limit=10)),
+            (5, dict(field="all")),
+        ):
+            invalid = steps.copy()
+            invalid[index] = dict(steps[index], **change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(question, dict(steps=invalid), {})
 
     def test_frozen_sentence_cannot_borrow_a_figure(self):
         proof = "연구소는 지난달 공개한 설계안을 적용해 생산 시설을 추가 가동했다."
@@ -167,16 +175,38 @@ class Safety(unittest.TestCase):
         self.assertNotEqual(first, a["reportKey"])
         previous = REPORTS.get("test", first)["output"]
         self.assertEqual(len(previous["rows"]), 210)
-        _, out = run(continuation("평균을 알려줘", previous), reader, previous)
+        turns = TurnContext([], "test", selected=first)
+        follow_up, _, _ = propose(
+            "평균을 알려줘",
+            {},
+            None,
+            "",
+            lambda *_: '{"route":"stats","turn":0,"key":"count"}',
+            {"router_calls": 0},
+            turns=turns,
+        )
+        self.assertEqual(turns.choice.key, first)
+        answer, out = run(follow_up, reader, turns.choice.table)
+        self.assertEqual(answer["trace"], [])
         self.assertEqual(out["rows"][0]["n"], 210)
-        self.assertIsNone(continuation("다른 회사의 기술 요약", previous))
+        self.assertEqual(out["rows"][0]["mean"], 2104.5)
+        with self.assertRaises(ValueError):
+            turns.resolve(dict(route="new", steps=follow_up), "다른 회사의 기술 요약")
+        self.assertIsNone(turns.choice)
 
     def test_sample_is_kept_only_when_requested(self):
-        base = [
-            dict(op="papers", term="전력", field="all", limit=10),
-            {"op": "stats", "from": 1, "key": "citations"},
-        ]
-        self.assertEqual(analysis_plan("전력 관련 논문 평균 피인용 수", base, None)[1]["op"], "rollup")
-        self.assertEqual(
-            analysis_plan("전력 관련 논문 최신 10편만 평균 피인용 수", base, None)[1]["op"], "stats"
-        )
+        papers = dict(op="papers", term="전력", field="all", limit=10)
+        sample = [papers, {"op": "stats", "from": 1, "key": "citations"}]
+        population = [papers, {"op": "rollup", "from": 1, "key": "citations"}]
+        for question, wrong, correct in (
+            ("전력 관련 논문 평균 피인용 수", sample, population),
+            ("전력 관련 논문 최신 10편만 평균 피인용 수", population, sample),
+        ):
+            with self.subTest(question=question):
+                replies = iter([wrong, correct])
+                timing = {"router_calls": 0}
+                plan, _, _ = propose(
+                    question, {}, None, "", lambda *_: json.dumps(dict(steps=next(replies))), timing
+                )
+                self.assertEqual(timing["router_calls"], 2)
+                self.assertEqual(plan, correct)

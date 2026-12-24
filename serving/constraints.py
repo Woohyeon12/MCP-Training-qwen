@@ -4,7 +4,9 @@ import json
 import re
 from copy import deepcopy
 
-from core.planner import value_request
+from core.planner import indicator_name, value_request
+from core.requirements import check_paper_ranking
+from serving.business import check_scope as check_business_scope
 from serving.scope import NUMBERS, search_field
 
 ANNUAL = {"business", "filings", "unique_filings", "ipc", "group_filings", "patent_count", "paper_count"}
@@ -47,6 +49,8 @@ def request_hints(req, previous):
         hints.append(
             "명부의 기업별 업종과 주요 제품은 companies names로 조회한다. business 지표의 business가 주요 제품이고 products는 상용화 건수다. 등록 업종의 모집단은 companies sector다. 회사 수는 반환 표 전체 행 수로 자동 표시되므로 summary는 생략한다."
         )
+    if req.group_filings:
+        hints.append("기업집단 합산은 group_filings, 개별 법인은 companies와 filings로 분리한다.")
     if req.interval:
         hints.append(
             "질문에 명시된 시간 범위 "
@@ -196,6 +200,8 @@ def bind_arguments(req, obj, previous):
             and not re.search("월별|연별|연도별|년별|분기|추이|추세|매년|매월", req.question)
         ):
             s.pop("by")
+        if op == "news_values" and s.get("measure") == "change" and isinstance(s.get("term"), str):
+            s["term"] = indicator_name(s["term"])
         if op in ("news", "news_counts") and s.get("also"):
             s.setdefault("logic", "and")
             s.setdefault("field", "all")
@@ -251,10 +257,39 @@ def bind_arguments(req, obj, previous):
     return obj
 
 
+def check_citation_scope(req, steps, previous):
+    """A display limit never defines the population for an aggregate."""
+    for step in steps:
+        if step["op"] not in {"stats", "rollup"} or step.get("key") != "citations":
+            continue
+        source = steps[step["from"] - 1]
+        if source["op"] == "previous":
+            if (previous or {}).get("selection", {}).get("name") != "papers":
+                continue
+        elif source["op"] != "papers" or not source.get("term"):
+            continue
+        sample = req.paper_sample or "top_cited" in source
+        if sample and step["op"] != "stats":
+            raise ValueError("선택한 논문 표본의 피인용 수는 stats로 계산하세요.")
+        if not sample and step["op"] != "rollup":
+            raise ValueError("전체 검색 결과의 피인용 수는 rollup key=citations로 계산하세요.")
+
+
 def check_requirements(req, steps, previous=None):
     ops = {s["op"] for s in steps}
     if "clarify" in ops:
         return
+    if "business" in ops:
+        check_business_scope(req, steps)
+    if ops & {"papers", "paper_companies"}:
+        check_paper_ranking(req.question, steps)
+    if req.group_filings and ops & {"filings", "patent_count"} and "group_filings" not in ops:
+        raise ValueError("기업집단 전체 출원은 group_filings로 조회하고 개별 법인과 분리하세요.")
+    if req.stat:
+        check_citation_scope(req, steps, previous)
+    if previous and previous.get("news_filter") and req.latest and req.size("news"):
+        if re.search("기사|뉴스", req.question) and "news" not in ops:
+            raise ValueError("이전 집계표에서 기사 원문을 보려면 news를 해당 기간 표에 연결하세요.")
     if req.registry and not previous and not ops & {"companies", "business", "similar"}:
         raise ValueError(
             "업종이나 주요 제품, 기업 수는 기업 명부(companies) 또는 business에서 조회하세요."

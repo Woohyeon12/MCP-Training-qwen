@@ -103,9 +103,7 @@ def _respond(question, context, steps, compare_term, opts, reader, infer):
         result["plan"] = steps
         target = steps[-1].get("target")
         sector_report = target == "company_report"
-        request = None
-        if target in {"synthesis", "company_report"}:
-            request = synthesis.Request(question, (question,), outlook)
+        request = synthesis.Request.from_plan(question, steps, outlook)
         if sector_report:
             metrics["sector_report"] = True
         planned = time.monotonic()

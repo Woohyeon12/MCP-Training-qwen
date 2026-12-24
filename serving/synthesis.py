@@ -5,21 +5,31 @@ import re
 from dataclasses import dataclass
 
 from core.operations import BUSINESS, LABELS, numeric
-from core.schema import _pairs, validate
+from core.schema import _pairs
 from serving.metrics import STATEMENT, TERMS, compact
 from settings import EXECUTION
 from settings import prompt as load_prompt
 
-GUIDE = "\n" + load_prompt("synthesis/guide")
 OUTLOOK = re.compile(r"전망|예측|향후|앞으로|내다보|어떻게될")
-INTERPRET = re.compile(
-    r"종합(?:하|적|해|분석|판단|의견|결론|요약)|인사이트|해석|시사점|판단|함의|제안|도출|원인|이유|어떻게드러|어떤의미|결론|분석해"
-)
 ORDERED = re.compile(
     r"(?:표|수치|목록|제목|원문|건수|결과|숫자)만(?:보여|줘|출력|알려|정리|$)|(?:해석|종합|분석|전망|결론)(?:은|을|는|이)?(?:빼|제외|없이|하지|말고|필요없)|(?:각각|개별|단계별|기사별|문서별|순서대로).{0,10}(?:요약|출력|보여|조회)(?:만|해줘|해|줘|$)"
 )
 DOC = {"news", "papers", "patents", "related"}
 MAX_CHARS = EXECUTION["synthesis_chars"]
+
+
+def wants_outlook(question):
+    """Ignore search phrases and explicit exclusions in a trajectory without a mode flag."""
+    text = compact(question).rstrip("?.!。")
+    text = re.sub(r"""["'‘“][^"'’”]{1,120}["'’”]""", "", text)
+    if ORDERED.search(text) and not re.search(
+        r"(?:후|뒤|마지막에|끝으로)(?:이를|결과를)?(?:종합|최종|전망|판단)", text
+    ):
+        return False
+    intent = re.sub(
+        r"(?:전망|예측)(?:관련|에관한|이담긴|을다룬)?(?:뉴스|기사|논문|특허|키워드)", "", text
+    )
+    return bool(OUTLOOK.search(intent))
 
 
 @dataclass(frozen=True)
@@ -29,46 +39,10 @@ class Request:
     outlook: bool
 
     @classmethod
-    def parse(cls, question, obj):
-        """The planner supplies the mode; explicit output constraints have priority."""
-        hint = obj.get("response") if isinstance(obj, dict) else None
-        if not isinstance(hint, dict):
-            hint = {}
-        text = compact(question).rstrip("?.!。")
-        # A word inside a quoted search phrase is a filter, not a request for an interpretation.
-        text = re.sub(r"""["'‘“][^"'’”]{1,120}["'’”]""", "", text)
-        if ORDERED.search(text) and not re.search(
-            r"(?:후|뒤|마지막에|끝으로)(?:이를|결과를)?(?:종합|최종|전망|판단)", text
-        ):
-            return None
-        intent = re.sub(
-            r"(?:전망|예측)(?:관련|에관한|이담긴|을다룬)?(?:뉴스|기사|논문|특허|키워드)", "", text
-        )
-        outlook = bool(OUTLOOK.search(intent))
-        if hint.get("mode") == "steps" and not outlook:
-            return None
-        if not outlook and not INTERPRET.search(intent) and intent != text:
-            return None
-        if not (outlook or INTERPRET.search(intent) or hint.get("mode") == "synthesis"):
-            return None
-        parts = hint.get("requirements")
-        if not isinstance(parts, list):
-            parts = []
-        tasks = tuple(
-            dict.fromkeys(s.strip() for s in parts if type(s) is str and 0 < len(s.strip()) <= 150)
-        )
-        return cls(question, tasks[:10] or (question,), outlook or hint.get("outlook") is True)
-
-    def bind(self, steps):
-        if steps[0]["op"] in {"answer", "clarify"}:
-            return steps
-        body = steps[:-1] if steps[-1]["op"] == "summary" else steps
-        return validate(
-            {
-                "steps": body
-                + [{"op": "summary", "target": "synthesis", "from": list(range(1, len(body) + 1))}]
-            }
-        )
+    def from_plan(cls, question, steps, outlook=False):
+        if steps[-1].get("target") in {"synthesis", "company_report"}:
+            return cls(question, (question,), outlook)
+        return None
 
     def search_options(self, steps):
         text = compact(self.question)

@@ -70,7 +70,9 @@ flowchart TD
 
 ## 3. 요구사항을 도구 계획으로 바꾸는 과정
 
-공개 앱에서 문서 비교는 [serving/brief.py](../serving/brief.py)의 `extract`와 [serving/research.py](../serving/research.py)의 `Research.run`으로 처리할 수 있다. 일반 계획은 [serving/planner.py](../serving/planner.py)의 `messages → propose → check`를 따른다. [core/schema.py](../core/schema.py)의 `FIELDS`와 `validate`가 도구별 허용 인수와 선행 참조를 검사한다.
+공개 앱에서 문서 비교는 [serving/brief.py](../serving/brief.py)의 `extract`와 [serving/research.py](../serving/research.py)의 `Research.run`으로 처리할 수 있다. 일반 계획은 [serving/planner.py](../serving/planner.py)의 `propose`에서 시작한다. `messages`가 [집계 지침](../prompts/planner/rollup.txt)을 포함해 모델 입력을 만들고 [bind_arguments](../serving/constraints.py)가 응답의 도구 인수를 정규화한다.
+
+`check`는 [도구 스키마](../core/schema.py)로 인수와 선행 참조를 검사한다. [요구사항 검사](../serving/constraints.py)는 법인과 기업집단, 전체 검색과 표본을 구분한다. [계획 검증](../serving/verify.py)은 자료별 기간과 연산에 필요한 열을 확인한다. 예를 들어 기사 본문 요약에 건수 표만 연결하면 모델에 오류를 알려 다시 계획하도록 한다. [회귀 테스트](../chat/tests/planner_fixture.py)는 모델 응답만 고정하고 같은 `propose`를 호출한다.
 
 ### 비교 실험에서 바꾼 순서
 

@@ -3,8 +3,9 @@
 import json
 import unittest
 
+from serving.context import TurnContext
 from serving.engine import run
-from serving.planner import check, conversation_messages, propose, recalled_text, refined_request
+from serving.planner import check, conversation_messages, propose, recalled_text
 from serving.scope import document_total
 
 
@@ -102,18 +103,21 @@ class Conversation(unittest.TestCase):
                 "clarification": "yes",
             }
         ]
-        clock = {"router_calls": 0}
-        self.assertEqual(refined_request("업종", self.history, None, clock), "업종")
-        self.assertEqual(
-            refined_request("원자재 관련 뉴스 발췌해줘", history, None, clock),
-            "원자재 관련 뉴스 발췌해줘",
-        )
-        self.assertEqual(refined_request("새 질문", history, lambda p, n: "0", clock), "새 질문")
-        self.assertEqual(refined_request("다른 일", history, lambda p, n: "1이 아님", clock), "다른 일")
-        follow = refined_request("금속", history, lambda p, n: "1", clock)
-        self.assertIn(history[0]["user"], follow)
-        self.assertNotIn("제조업", follow)
-        self.assertTrue(clock["refined"])
+        pending = TurnContext(history, "test")
+        steps = [dict(op="companies", sector="금속")]
+        follow = pending.resolve(dict(route="clarification", back=1, steps=steps), "금속")
+        self.assertEqual(follow.question, history[0]["user"] + "\n추가 조건 금속")
+        self.assertNotIn("제조업", follow.question)
+        with self.assertRaises(ValueError):
+            TurnContext(self.history, "test").resolve(
+                dict(route="clarification", back=1, steps=steps), "금속"
+            )
+        with self.assertRaises(ValueError):
+            pending.resolve(dict(route="clarification", back=1, steps=[]), "다른 일")
+        new_question = "원자재 관련 뉴스 발췌해줘"
+        choice = pending.resolve(dict(route="new", steps=[dict(op="news", term="원자재")]), new_question)
+        self.assertEqual(choice.question, new_question)
+        self.assertFalse(choice.key)
         recalled = recalled_text(
             {"back": 1, "speaker": "user"}, history + [{"user": "금속", "refined": "yes"}]
         )

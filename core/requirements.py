@@ -9,6 +9,8 @@ DEFAULT_RECENT_YEARS = EXECUTION["recent_years"]
 RANKING_GUIDE = "\n" + load_prompt("requirements/ranking_guide").replace(
     "$RECENT_YEARS", str(DEFAULT_RECENT_YEARS)
 )
+YEAR = r"((?:19|20)\d{2})"
+NEWS_INTERVAL = rf"(?<!\d){YEAR}(?:\s*년?\s*(?:[~〜～–—-]|부터)\s*{YEAR})?"
 
 
 def ranked_papers(question):
@@ -27,89 +29,46 @@ def ranked_papers(question):
     )
 
 
-def _scope(question, source):
-    """Use only the paper time window, leaving downstream article conditions separate."""
-    q = re.sub(r"\s+", "", question)
-    window = re.search(r"(?:최신|최근)(\d+)(년|편|건)", q)
-    if window:
-        return {"recent_years" if window[2] == "년" else "latest": int(window[1])}
-    years = re.findall(r"(?<!\d)((?:19|20)\d\d)(?!\d)", q)
-    if years:
-        if "years" in source:
-            return {"years": source["years"]}
-        if len(years) <= 2:
-            return {"years": [int(years[0]), int(years[-1])]}
-        raise ValueError("논문 발행 연도를 한 구간으로 지정하세요.")
-    if "최신" in q or "최근" in q:
-        return {"recent_years": DEFAULT_RECENT_YEARS}
-    return {}
-
-
-def ensure_paper_outputs(steps, question):
-    """Repair a single-topic route, preserving explicit conditions. Unhandled branches must be replanned."""
-    if (
-        not ranked_papers(question)
-        or not steps
-        or not all(isinstance(s, dict) and isinstance(s.get("op"), str) for s in steps)
-    ):
+def check_paper_ranking(question, steps):
+    """Validate the model's window and links without constructing a replacement plan."""
+    if not ranked_papers(question):
         return
-    if steps[0]["op"] == "clarify":
+    sources = {i: s for i, s in enumerate(steps, 1) if s["op"] == "paper_companies"}
+    if not sources:
+        raise ValueError("논문을 많이 발표한 기업은 paper_companies로 전체 소속을 집계하세요.")
+    paper, *news = re.split(r"뉴스|기사|보도", question, maxsplit=1)
+    if news:
+        interval = re.search(NEWS_INTERVAL + r"\s*(?:년도?|년까지)?\s*$", paper)
+        if interval:
+            paper = paper[: interval.start()]
+        else:
+            interval = re.match(r"(?:는|를|의)?\s*" + NEWS_INTERVAL + r"\s*년", news[0])
+    paper = "".join(paper.split()).casefold()
+    window = re.search(r"(?:최신|최근)(\d+)(년|편|건)", paper)
+    for source in sources.values():
+        term = "".join(source.get("term", "").split()).casefold()
+        if not term or term not in paper:
+            raise ValueError("paper_companies의 주제어는 질문의 논문 조건에서 가져오세요.")
+        if window:
+            key = "recent_years" if window[2] == "년" else "latest"
+            if source.get(key) != int(window[1]):
+                raise ValueError(f"논문 집계에는 {key}={window[1]} 조건이 필요합니다.")
+        elif years := re.findall(r"(?:19|20)\d{2}", paper):
+            if source.get("years") != [int(years[0]), int(years[-1])]:
+                raise ValueError("논문 발행 기간과 후속 기사 기간을 구분하세요.")
+    ranks = {
+        i
+        for i, s in enumerate(steps, 1)
+        if s["op"] == "rank" and s["from"] in sources and s.get("key", "count") == "count"
+    }
+    if not ranks:
+        raise ValueError("논문 집계 결과에서 rank key=count로 기업을 선정하세요.")
+    if not news:
         return
-    sources = [s for s in steps if s["op"] in ("papers", "paper_companies")]
-    if len(sources) != 1 or any(
-        s["op"] not in {"papers", "paper_companies", "stats", "rank", "news", "summary"} for s in steps
-    ):
-        raise ValueError(
-            "논문 주제는 paper_companies로 조회하고 rank로 기업을 선정하세요. 별도 조건은 보존하세요."
-        )
-    source = sources[0]
-    term = source.get("term")
-    if (
-        not isinstance(term, str)
-        or not term.strip()
-        or re.sub(r"\s+", "", term).casefold() not in re.sub(r"\s+", "", question).casefold()
-    ):
-        raise ValueError("paper_companies의 term은 질문에 있는 주제어여야 합니다.")
-    # A news-only date next to the article noun must not become the publication date.
-    article = re.search(r"뉴스|기사|보도", question)
-    paper = question[: article.start()] if article else question
-    dated_news = (
-        re.search(r"((?:19|20)\d{2}(?:년)?(?:\s*[~\-–]\s*\d{4}년?)?)\s*$", paper) if article else None
-    )
-    if dated_news:
-        paper = paper[: dated_news.start()]
-    scope = _scope(paper, source)
-    field = "topic"
-    if re.search("제목|키워드|초록|본문", paper):
-        field = source.get("field", "text" if "초록" in paper else "topic")
-        if field == "all":
-            field = "text"
-    first = dict(op="paper_companies", term=term.strip(), field=field, **scope)
-    rank = next((s for s in steps if s["op"] == "rank"), {})
-    k = rank.get("k", 1) if re.search("상위|순위", paper) else 1
-    top = re.search(r"상위\s*(\d+)", paper)
-    if top:
-        k = int(top[1])
-    plan = [first, {"op": "rank", "from": 1, "key": "count", "k": k}]
-    if article:
-        news = next((s for s in steps if s["op"] == "news"), {})
-        tail = question[article.start() :]
-        if re.search(r"추이|증감|집계|건수|기사\s*수|뉴스\s*수", tail):
-            raise ValueError("기업별 기사 목록과 기간별 건수 집계를 분리해 주세요.")
-        read = {"op": "news", "from": 2}
-        article_limit = re.search(r"(\d+)\s*(건|개|편)", tail)
-        if article_limit:
-            read["limit"] = int(article_limit[1])
-        if dated_news:
-            years = re.findall(r"\d{4}", dated_news[1])
-            read["years"] = [int(years[0]), int(years[-1])]
-        elif re.search(r"\d{4}|년|월", tail):
-            read.update({k: news[k] for k in ("years", "months") if k in news})
-        if re.search("제목에만|제목만|제목에서", tail):
-            read["field"] = "title"
-        elif re.search("본문에만|본문만|본문에서", tail):
-            read["field"] = "content"
-        plan.append(read)
-        if re.search("요약|정리|간추|핵심|설명", tail):
-            plan.append({"op": "summary", "from": 3, "target": "articles"})
-    steps[:] = plan
+    linked = [s for s in steps if s["op"] in ("news", "news_counts") and s.get("from") in ranks]
+    if not linked:
+        raise ValueError("선정된 기업의 뉴스는 from에 기업 순위 단계 번호를 연결하세요.")
+    if interval:
+        years = [int(interval[1]), int(interval[2] or interval[1])]
+        if any(s.get("years") != years for s in linked):
+            raise ValueError(f"선정된 기업의 뉴스에 요청한 기간 years={years}를 적용하세요.")

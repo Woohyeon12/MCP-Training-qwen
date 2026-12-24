@@ -4,16 +4,11 @@ import json
 import sqlite3
 import unittest
 
-from core.planner import decode
-from core.schema import validate
+from chat.tests.planner_fixture import plan
+from core.schema import decode, validate
 from serving.engine import run
-from serving.summary import prepare_summary
 from tools.affiliations import labels, resolve
 from tools.store import Store
-
-
-def plan(question, steps):
-    return prepare_summary(question, decode(json.dumps({"steps": steps}), question=question))
 
 
 class AffiliationNews(unittest.TestCase):
@@ -127,26 +122,62 @@ class AffiliationNews(unittest.TestCase):
             {"op": "rank", "from": 2, "key": "count", "k": 1},
             {"op": "news", "term": "company_name_from_step_2"},
         ]
-        for raw in [missing, bad_count, self.workflow]:
-            self.assertEqual(plan(q, raw), self.workflow)
+        expected = {"steps": self.workflow}
+        for raw in [missing, bad_count]:
+            self.assertEqual(plan(q, expected, rejected={"steps": raw}), self.workflow)
+        self.assertEqual(plan(q, expected), self.workflow)
         with self.assertRaises(ValueError):
             decode(json.dumps(dict(steps=bad_count)))
-        self.assertEqual(plan("레이저 관련 논문 요약", missing), missing)
+        self.assertEqual(plan("레이저 관련 논문 요약", {"steps": missing}), missing)
         with self.assertRaises(ValueError):
-            plan(q, [dict(op="papers", term="임의의단어")])
+            plan(q, {"steps": [dict(op="papers", term="임의의단어")]})
         with self.assertRaises(ValueError):
             validate({"steps": [dict(op="news", term="company_name_from_step_2")]})
 
     def test_user_constraints_and_date_separation(self):
         q = "2019~2023년 레이저 논문 최다 기업의 2025년 뉴스 2건"
-        steps = plan(q, [dict(op="papers", term="레이저"), dict(op="news", term="company", limit=2)])
+        unlinked = [dict(op="papers", term="레이저"), dict(op="news", term="company", limit=2)]
+        ranking = dict(op="paper_companies", term="레이저", field="topic")
+        steps = plan(
+            q,
+            {
+                "steps": [
+                    dict(ranking, years=[2019, 2023]),
+                    self.ranked[1],
+                    dict(self.workflow[-1], years=[2025, 2025], limit=2),
+                ]
+            },
+            rejected={"steps": unlinked},
+        )
         self.assertEqual(steps[0]["years"], [2019, 2023])
         self.assertEqual(steps[-1], {"op": "news", "from": 2, "limit": 2, "years": [2025, 2025]})
-        self.assertEqual(plan("최신 20편의 레이저 논문 최다 회사 뉴스", self.workflow)[0]["latest"], 20)
+        latest = plan(
+            "최신 20편의 레이저 논문 최다 회사 뉴스",
+            {"steps": [dict(ranking, latest=20), *self.workflow[1:]]},
+            rejected={"steps": self.workflow},
+        )
+        self.assertEqual(latest[0]["latest"], 20)
+        self.assertNotIn("recent_years", latest[0])
         with self.assertRaises(ValueError):
             validate({"steps": [dict(self.ranking, years=[2023, 2024])]})
         with self.assertRaises(ValueError):
             validate({"steps": [dict(self.ranking, recent_years=True)]})
+
+    def test_missing_and_copied_news_periods_trigger_replanning(self):
+        ranking = dict(op="paper_companies", term="레이저", field="topic", years=[2019, 2023])
+        prefix = [ranking, self.ranked[1]]
+        news = self.workflow[-1]
+        for phrase, years in [
+            ("2025년 뉴스", [2025, 2025]),
+            ("2024년부터 2025년까지 기사", [2024, 2025]),
+            ("뉴스는 2024~2025년", [2024, 2025]),
+        ]:
+            q = "2019~2023년 레이저 논문 최다 기업의 " + phrase
+            expected = [*prefix, dict(news, years=years)]
+            for wrong in [news, dict(news, years=ranking["years"])]:
+                with self.subTest(phrase=phrase, wrong=wrong):
+                    rejected = {"steps": [*prefix, wrong]}
+                    self.assertEqual(plan(q, {"steps": expected}, rejected=rejected), expected)
 
 
 if __name__ == "__main__":

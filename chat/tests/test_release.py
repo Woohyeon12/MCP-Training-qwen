@@ -1,4 +1,5 @@
 """Isolated deployment checks. No network, model or user data."""
+
 import json
 import shutil
 import subprocess
@@ -23,8 +24,12 @@ class ReleaseTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "requires Node.js")
     def test_install_verify_and_tamper_detection(self):
         payload = subprocess.check_output(
-            ["node", "--input-type=module", "-e",
-             "import {bundle} from './ops/release.mjs'; console.log(JSON.stringify(bundle()))"],
+            [
+                "node",
+                "--input-type=module",
+                "-e",
+                "import {bundle} from './ops/release.mjs'; console.log(JSON.stringify(bundle()))",
+            ],
             cwd=CHAT,
         )
         package = json.loads(payload)

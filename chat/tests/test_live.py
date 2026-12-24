@@ -1,9 +1,8 @@
-import json
 import unittest
 
+from chat.tests.planner_fixture import plan
 from core.operations import calculate
-from core.planner import decode
-from core.schema import validate
+from core.schema import decode, validate
 from serving.engine import run
 
 
@@ -18,7 +17,7 @@ class Tables(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 validate({"steps": steps})
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "중복 필드"):
             decode('{"steps":[],"steps":[{"op":"answer"}]}')
 
     def test_independent_document_queries_with_unset_options(self):
@@ -27,13 +26,14 @@ class Tables(unittest.TestCase):
             {"op": "news", "term": "풍력", "field": "title", "years": None, "months": None, "limit": 10},
         ]
         for pair in (steps, steps[::-1]):
-            raw = json.dumps({"steps": pair})
+            raw = {"steps": pair}
             with self.assertRaises(ValueError):
-                decode(raw)  # Explicit client plans remain strict.
-            plan = decode(raw, question="풍력 관련 특허나 뉴스")
-            self.assertEqual(plan, [{k: v for k, v in s.items() if v is not None} for s in pair])
+                validate(raw)
+            expected = [{k: v for k, v in s.items() if v is not None} for s in pair]
+            chosen = plan("풍력 관련 특허나 뉴스", {"steps": expected}, rejected=raw)
+            self.assertEqual(chosen, expected)
             result, _ = run(
-                plan, lambda name, args: dict(rows=[{"title": name}], source="fixture", asof="now")
+                chosen, lambda name, args: dict(rows=[{"title": name}], source="fixture", asof="now")
             )
             self.assertEqual(result["state"], "complete")
             self.assertEqual(result["executionPlan"]["max_depth"], 1)
@@ -43,7 +43,7 @@ class Tables(unittest.TestCase):
         read = dict(op="patents", term="센서")
         for bad in ({"from": 0}, {"from": False}, {"from": 1}, {"from": []}, {"unexpected": None}):
             with self.assertRaises(ValueError):
-                decode(json.dumps({"steps": [read | bad]}), question="센서 특허")
+                plan("센서 특허", {"steps": [read | bad]})
         for question, steps in [
             ("2024년 센서 특허", [dict(read, years=None)]),
             ("센서 뉴스 4월", [dict(op="news", term="센서", months=None)]),
@@ -52,32 +52,55 @@ class Tables(unittest.TestCase):
             ("센서 기사 요약", [dict(op="news", term="센서"), {"op": "summary", "from": None}]),
         ]:
             with self.assertRaises(ValueError):
-                decode(json.dumps({"steps": steps}), question=question)
+                plan(question, {"steps": steps})
         scoped = [
             dict(op="companies", names=["연구소"]),
             read | {"from": 1, "years": [2024, 2024], "limit": 3},
         ]
-        self.assertEqual(
-            decode(json.dumps({"steps": scoped}), question="2024년 연구소의 센서 특허 3건"), scoped
-        )
+        self.assertEqual(plan("2024년 연구소의 센서 특허 3건", {"steps": scoped}), scoped)
 
     def test_parallel_reads_keep_the_requested_years(self):
         pair = [dict(op=op, term="에너지", limit=3) for op in ("patents", "news")]
-
-        def plan(steps, q):
-            return decode(json.dumps(dict(steps=steps)), question=q)
 
         for q, steps, expected in [
             ("2024년 에너지 특허와 뉴스 각각 3건", [dict(s, years=[2024]) for s in pair], [2024, 2024]),
             ("2022~2023년 에너지 뉴스와 특허 3건씩", pair, [2022, 2023]),
         ]:
-            self.assertEqual(plan(steps, q), [dict(s, years=expected) for s in pair])
+            self.assertEqual(plan(q, {"steps": steps}), [dict(s, years=expected) for s in pair])
         separate = [dict(pair[0], years=[2022, 2022]), dict(pair[1], years=[2023, 2024])]
-        self.assertEqual(plan(separate, "2022년 에너지 특허와 2023~2024년 에너지 뉴스"), separate)
+        q = "2022년 에너지 특허와 2023~2024년 에너지 뉴스"
+        self.assertEqual(plan(q, {"steps": separate}), separate)
         with self.assertRaises(ValueError):
-            plan(separate, "2022~2024년 에너지 뉴스와 특허")
-        with self.assertRaises(ValueError):
-            plan([dict(pair[0], years=[2024])], "2024년 이후 에너지 특허")
+            plan("2022~2024년 에너지 뉴스와 특허", {"steps": separate})
+
+    def test_open_bounds_cannot_be_reduced_to_one_year(self):
+        clarify = {"route": "clarify", "reason": "시작 연도와 종료 연도를 알려 주세요."}
+        for q, doc, full_span in [
+            ("2024년 이후 에너지 특허", dict(op="patents", term="에너지", years=[2024]), [2024, 2026]),
+            (
+                "2017년 이전 수처리 기사",
+                dict(op="news", term="수처리", years=[2017, 2017]),
+                [2010, 2017],
+            ),
+        ]:
+            with self.assertRaisesRegex(ValueError, "기간"):
+                plan(q, {"steps": [doc]})
+            with self.assertRaisesRegex(ValueError, "기간"):
+                plan(q, {"steps": [dict(doc, years=[2011, 2020])]})
+            self.assertEqual(plan(q, clarify, rejected={"steps": [doc]})[0]["op"], "clarify")
+            full = [dict(doc, years=full_span)]
+            self.assertEqual(plan(q, {"steps": full}), full)
+        closed = [dict(op="news", term="수처리", years=[2017, 2020])]
+        self.assertEqual(plan("2017년부터 2020년까지 수처리 뉴스", {"steps": closed}), closed)
+
+    def test_document_periods_follow_sources_in_either_order(self):
+        question = "2017~2019년 수처리 논문 및 2020년 수처리 기사"
+        paper = dict(op="papers", term="수처리", years=[2017, 2019])
+        news = dict(op="news", term="수처리", years=[2020, 2020])
+        for pair in ([paper, news], [news, paper]):
+            self.assertEqual(plan(question, {"steps": pair}), pair)
+        with self.assertRaisesRegex(ValueError, "기간"):
+            plan(question, {"steps": [dict(paper, years=news["years"]), news]})
 
     def test_limit_never_becomes_a_patent_number(self):
         q = "2023~2024년 풍력 특허와 뉴스 각 4개"
@@ -92,19 +115,15 @@ class Tables(unittest.TestCase):
             },
             {"op": "news", "term": "풍력", "months": [1, 12], "limit": 4, "years": [2023, 2024]},
         ]
-        plan = decode(json.dumps(dict(steps=docs)), question=q)
-        self.assertEqual(
-            plan, [dict(op=op, term="풍력", years=[2023, 2024], limit=4) for op in ("patents", "news")]
-        )
+        expected = [dict(op=op, term="풍력", years=[2023, 2024], limit=4) for op in ("patents", "news")]
+        self.assertEqual(plan(q, {"steps": expected}, rejected={"steps": docs}), expected)
         for bad in [False, 0, 5, 101, 1020221234567]:
             with self.assertRaises(ValueError):
-                decode(json.dumps(dict(steps=[dict(docs[0], number=bad)])), question=q)
+                plan(q, {"steps": [dict(expected[0], number=bad), expected[1]]})
         with self.assertRaises(ValueError):
-            decode(json.dumps(dict(steps=docs)), question="출원번호 4인 풍력 특허와 뉴스 4개")
+            plan("출원번호 4인 풍력 특허와 뉴스 4개", {"steps": docs})
         single = [dict(op="patents", number="1020221234567")]
-        self.assertEqual(
-            decode(json.dumps(dict(steps=single)), question="출원번호 1020221234567 특허"), single
-        )
+        self.assertEqual(plan("출원번호 1020221234567 특허", {"steps": single}), single)
 
     def test_time(self):
         rows = [
