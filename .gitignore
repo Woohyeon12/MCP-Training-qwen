@@ -1,11 +1,13 @@
 __pycache__/
 *.py[cod]
 .venv/
+.venv-linux/
 .ruff_cache/
 .pytest_cache/
 .env
 .env.*
 !.env.example
+!.env.linux.example
 /data/
 /private/
 /models/

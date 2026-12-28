@@ -5,6 +5,7 @@ Qwen3.5-35B-A3B가 사용자 질문에 맞는 도구를 고르고, 조회 결과
 | 하고 싶은 일 | 어디에서 실행하나요? | 시작하는 방법 |
 | --- | --- | --- |
 | [챗봇에 질문하고 조회 결과 확인하기](#windows에서-mcp-test-시작) | Windows PC | `MCP TEST.cmd` 더블클릭 |
+| [Linux와 WSL에서 챗봇 실행하기](#linux와-wsl에서-mcp-test-시작) | Linux PC · WSL Ubuntu | 최초 `./setup.sh` · 이후 `./start.sh` |
 | [SFT와 GRPO로 모델 학습하기](#ktl-서버에서-모델-학습) | KTL Linux GPU 서버 | [`python pipeline.py train` 실행 인수](#학습과-평가) |
 | [채택한 GRPO를 챗봇에 연결하기](#학습한-모델을-mcp-test에-연결) | 서버 관리자와 PC 사용자 | 추론 워커 준비 후 모델 선택 활성화 |
 
@@ -86,6 +87,62 @@ $s.coverage.counts
 | 모델이 오프라인이거나 첫 질문에서 오류 | 관리자에게 상주 워커와 서버 환경변수 `KTL_CHAT_MODEL_ID`, `KTL_CHAT_RESIDENT_DIR`, `KTL_BASE_MODEL` 확인 요청 |
 
 터미널에서는 `.\chat\Start-McpTest.ps1 -Setup`으로 같은 과정을 실행할 수 있습니다. `-NoBrowser`를 추가하면 브라우저를 열지 않고 검사합니다. [.env를 사용하는 자동 설치와 수동 실행의 차이](chat/README.md#windows-자동-설치)를 확인하세요.
+
+## Linux와 WSL에서 MCP TEST 시작
+
+처음에는 [`./setup.sh`](setup.sh) 한 번으로 설치와 실행을 진행합니다. 다음부터는 [`./start.sh`](start.sh)를 실행하세요. 모델은 KTL 서버에서 추론하므로 PC에 GPU가 없어도 됩니다.
+
+### 1. 자료와 SSH 접속 준비
+
+- Ubuntu 또는 Debian 계열의 Bash 터미널에서 진행합니다. WSL은 Windows PowerShell에서 `wsl -d Ubuntu`로 들어가세요. Git과 SSH가 없으면 `sudo apt-get update && sudo apt-get install -y git openssh-client`로 준비합니다.
+- 관리자가 제공한 `test.sqlite`를 `~/MCP-Data`에 둡니다. 기업 재무 조회에는 같은 폴더의 `companies.sqlite`, `finance_checks.json`도 필요합니다. WSL에서 Windows의 `C:\MCP-Data`를 읽을 때는 `/mnt/c/MCP-Data`로 지정합니다.
+- Linux 쪽 `~/.ssh/config`에 KTL 별칭을 등록합니다. 아래 `ktl`은 실제 별칭으로 바꾸세요. 첫 접속 때 서버 지문을 대조하고 두 번째 명령이 암호 입력 없이 성공하는지 확인합니다. GitHub 접근 권한과 KTL 접속 권한은 별도입니다.
+
+```bash
+ssh ktl true
+ssh -o BatchMode=yes ktl true
+```
+
+### 2. 코드 받기와 최초 실행
+
+WSL은 Linux 홈 아래에 복제하는 것을 권장합니다. 이미 받았다면 저장소 루트에서 마지막 줄만 실행하세요.
+
+```bash
+cd ~
+git clone https://github.com/Woohyeon12/MCP-Training-qwen.git
+cd MCP-Training-qwen
+./setup.sh
+```
+
+실행기는 필요한 시스템 패키지에 한해 `apt-get` 관리자 승인을 요청할 수 있습니다. 전용 `.venv-linux`에 Excel 모듈을 설치하고 Node.js 22.12 이상이 없으면 공식 Linux 바이너리를 내려받아 SHA-256을 검사합니다. 자동 설치 대상은 x64와 ARM64입니다. Windows의 `.venv`와 학습 환경은 그대로 둡니다.
+
+처음에는 [설정 예시](.env.linux.example)를 `.env.linux`로 복사해 편집기로 엽니다. 아래 값을 확인하고 저장 후 편집기를 종료하면 연결 검사가 이어집니다. nano에서는 `Ctrl+O`, `Enter`, `Ctrl+X` 순서입니다. 파일이 있으면 그대로 사용합니다.
+
+| 항목 | 설정 |
+| --- | --- |
+| `MCP_DATA_DIR` | SQLite 폴더. 기본값은 `~/MCP-Data` |
+| `MCP_FINANCE_CHECKS` | 재무 검증 파일이 다른 폴더일 때만 경로 입력 |
+| `KTL_SSH_HOST` | Linux에서 자동 접속을 확인한 SSH 별칭 |
+| `KTL_CHAT_REMOTE_DIR` | 관리자가 제공한 KTL 배포 기준 폴더의 절대 경로 |
+| `KTL_CHAT_REMOTE_PYTHON` | [상주 워커 설정](chat/README.md#수동-실행-조건)을 읽는 서버 Python 실행 경로 |
+| `KTL_RELEASE_MODE` | 기본 `verify`는 동일 버전을 확인합니다. 배포 권한이 있고 해당 버전이 없을 때만 `deploy`로 설치하세요. |
+| `KTL_CHAT_PORT` | 기본 `8766`. Windows가 이미 사용 중이면 WSL에서는 `8786` 등 다른 포트를 지정하세요. |
+
+한 줄에 `이름=값`을 씁니다. 데이터 경로는 절대 경로나 `~/`로 시작하는 경로를 사용하세요. 파일에 명령, 비밀번호, 개인 키를 넣지 마세요. `.env.linux`를 셸에서 `source`로 실행할 필요가 없습니다.
+
+### 3. 브라우저 확인과 다시 실행
+
+Linux에서는 기본 브라우저를, WSL에서는 Windows 브라우저를 엽니다. 열리지 않으면 터미널에 출력된 주소로 접속하세요. 기본 주소는 [8766](http://127.0.0.1:8766/), 포트를 바꾸었다면 [8786](http://127.0.0.1:8786/) 등 설정한 주소를 사용합니다. **“2022~2023년 삼성전자 특허 출원 수를 연도별로 알려줘”**로 조회를 확인한 뒤 **“이 표에서 전년 대비 증감과 증감률을 계산해 줘”**로 이어서 확인합니다.
+
+```bash
+./start.sh
+```
+
+같은 설정의 서버는 재사용합니다. 브라우저 없이 실행하려면 `./setup.sh --no-browser` 또는 `./start.sh --no-browser`를 사용합니다. 이때 설정 파일이 없으면 예시만 만들고 중단하므로 값을 채운 후 다시 실행하세요. 탭을 닫아도 로컬 서버는 계속 실행됩니다.
+
+- `verify`에서 `Invalid release directory`가 나오면 배포 폴더와 버전을 확인하세요. 다른 저장소의 코드를 쓰면 같은 서버에서도 별도 배포본이 필요할 수 있습니다.
+- 연결 실패 시 SSH 자동 접속, `KTL_CHAT_MODEL_ID`와 `KTL_BASE_MODEL`이 비대화식 SSH 세션에 설정됐는지 확인하세요. 로컬 서버 로그는 `.venv-linux/server-포트번호.log`에 있습니다.
+- Windows용 `.env`와 Linux용 `.env.linux`는 따로 관리합니다. 예전 수동 설정에 `KTL_LOCAL_PYTHON`이 있으면 그 줄을 제거하세요. 실행기가 전용 Python 경로를 지정합니다.
 
 ## KTL 서버에서 모델 학습
 
@@ -257,7 +314,7 @@ python pipeline.py evaluate --panel private/test.json.gz --baseline private/run/
 
 ### MCP 실행
 
-브라우저를 쓰는 경우 위의 [Windows 실행 절차](#windows에서-mcp-test-시작)를 사용하세요. [웹과 같은 SSH 연결을 쓰는 명령줄 도구](chat/README.md#모델-연결)는 `python pipeline.py mcp status`로 확인합니다. 이 명령은 터미널에 직접 설정한 환경변수를 읽습니다.
+브라우저를 쓰는 경우 [Windows](#windows에서-mcp-test-시작) 또는 [Linux·WSL](#linux와-wsl에서-mcp-test-시작) 실행 절차를 사용하세요. [웹과 같은 SSH 연결을 쓰는 명령줄 도구](chat/README.md#모델-연결)는 `python pipeline.py mcp status`로 확인합니다. 이 명령은 터미널에 직접 설정한 환경변수를 읽습니다.
 
 별도의 [표준 입출력 MCP 서버](serving/server.py)는 아래 명령으로 시작합니다. 브라우저는 열리지 않습니다. 클라이언트의 실행 파일을 `python`으로, 인수를 `/절대경로/pipeline.py serve`로 지정합니다.
 

@@ -13,6 +13,10 @@
 
 PC의 [조회 인수](../tools/store.py)와 모델이 지정하는 [계획 인수](../core/schema.py)는 역할이 다르다. 예를 들어 계획에서 `from`은 앞 단계의 표 번호이며, 실제 조회에는 표에서 확인한 값이 들어간다. 검색 인수를 추가할 때는 양쪽의 `FIELDS`와 [인수 연결](../tools/query.py)을 함께 확인한다.
 
+## Linux와 WSL 자동 설치
+
+저장소 루트에서 최초 `./setup.sh`, 이후 `./start.sh`를 실행한다. [Linux와 WSL 설치 절차](../README.md#linux와-wsl에서-mcp-test-시작)와 [전용 설정 예시](../.env.linux.example)를 참고한다. 이 실행기는 `.env.linux`와 `.venv-linux`를 사용한다. `--no-browser`를 붙이면 브라우저를 열지 않는다.
+
 ## Windows 자동 설치
 
 처음에는 저장소 맨 위의 [MCP TEST.cmd](../MCP%20TEST.cmd)를 실행한다. 기존 `chat/MCP TEST.cmd`도 같은 실행기로 연결된다. 첫 실행에 [설정 예시](../.env.example)를 복사해 메모장으로 연다. `.env`를 UTF-8로 저장한 후 실행 창에서 Enter를 누른다. 기존 설정 파일은 덮어쓰지 않는다.
