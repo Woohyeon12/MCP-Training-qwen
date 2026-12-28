@@ -1,22 +1,275 @@
 # MCP Training · Qwen
 
-**[전체 파이프라인과 개발 기록](docs/README.md)** · [학습](docs/training.md) · [MCP 실행](docs/runtime.md) · [성능 평가](docs/evaluation.md) · [실험 이력](docs/history.md) · [실패 사례](docs/failures.md) · [집계 CSV](docs/metrics/README.md)
+Qwen3.5-35B-A3B가 사용자 질문에 맞는 도구를 고르고, 조회 결과를 보고 다음 행동을 결정하도록 학습하고 테스트하는 프로젝트입니다. **아래에서 필요한 작업 하나를 선택하세요.**
 
-개발 기록은 이 저장소에서 실행할 수 있는 코드와 후속 실험 환경을 구분한다. 아래 실행 안내는 공개 코드 기준이다.
+| 하고 싶은 일 | 어디에서 실행하나요? | 시작하는 방법 |
+| --- | --- | --- |
+| [챗봇에 질문하고 조회 결과 확인하기](#windows에서-mcp-test-시작) | Windows PC | `MCP TEST.cmd` 더블클릭 |
+| [SFT와 GRPO로 모델 학습하기](#ktl-서버에서-모델-학습) | KTL Linux GPU 서버 | [`python pipeline.py train` 실행 인수](#학습과-평가) |
+| [채택한 GRPO를 챗봇에 연결하기](#학습한-모델을-mcp-test에-연결) | 서버 관리자와 PC 사용자 | 추론 워커 준비 후 모델 선택 활성화 |
+
+Git에는 코드와 설정 예시, 가상 테스트 사례가 들어 있습니다. DB, 학습·시험 자료와 모델 가중치는 담당자에게 별도로 받으세요. SSH는 본인의 공개키를 등록해 사용하고 개인 키와 비밀번호는 저장소에 넣지 마세요.
 
 ## Windows에서 MCP TEST 시작
 
-1. 이 저장소를 내려받고 맨 위 폴더의 **`MCP TEST.cmd`** 를 더블클릭한다.
-2. 첫 실행에 열린 `.env`에서 자료 폴더, SSH 별칭과 원격 경로를 확인하고 저장한다. 실행 창으로 돌아가 Enter를 누른다.
-3. 설치와 연결 검사가 끝나면 기본 브라우저에서 [MCP TEST](http://127.0.0.1:8766/)가 열린다. 다음부터 같은 파일을 실행하면 된다.
+**질문만 해보려면 이 절만 따라 하세요.** PC의 SQLite에서 자료를 읽고 SSH로 연결한 KTL 서버에서 모델을 실행합니다. 질문과 분석에 필요한 조회 결과가 서버로 전달됩니다. PC에서는 CUDA 설치나 모델 학습이 필요 없습니다.
 
-PC에 읽기 전용 자료와 SSH 연결 권한이 필요하다. 서버의 추론 워커와 모델은 미리 준비한다. [설정 예시](.env.example)와 [최초 설치 및 문제 해결](chat/README.md#windows-자동-설치)을 참고한다.
+### 1. 접속 정보와 자료 준비
 
-브라우저용 [MCP TEST](chat/README.md)는 PC의 읽기 전용 SQLite와 SSH로 연결한 추론 서버를 사용한다. 멀티턴 문맥 선택, 복수 조건 검색, 기업별 문서 비교와 인용 검증은 [채팅 실행 경로](chat/README.md#질문-처리)에 있다. 아래 내용은 데이터 생성·학습·평가와 표준 입출력 서버에 적용된다.
+관리자에게 SSH 별칭, 서버 배포 폴더, 원격 Python 실행 파일 경로, 사용 가능한 배포 방식(`verify` 또는 `deploy`)을 확인하세요. KTL에는 [채팅 서버 환경과 35B 추론 워커](chat/README.md#수동-실행-조건)가 준비되어 있어야 합니다.
 
-질문에 답하려면 자료가 필요한지 먼저 판단한다. 자료가 필요하면 읽기 전용 도구를 호출하고, 결과를 확인한 뒤 다음 행동을 선택한다. 데이터 생성, QLoRA SFT, GRPO, 평가, MCP 서버가 같은 [도구 정의](core/schema.py)와 [실행 상태 검사](core/trajectory.py)를 사용한다.
+PC의 한 폴더에 아래 파일을 둡니다. 예시는 `D:\MCP-Data`입니다.
 
-## 질문 처리
+| 파일 | 필요한 경우 |
+| --- | --- |
+| `test.sqlite` | 필수. 문서 색인과 수록 범위를 포함한 조회용 DB |
+| `companies.sqlite` | 기업 규모·재무·기술 정보 조회 |
+| `finance_checks.json` | `companies.sqlite` 사용 시 필수. 재무 수치의 단위를 대조하는 파일 |
+
+### 2. 코드 받기와 SSH 확인
+
+Windows PowerShell에서 실행하세요. Git과 Windows OpenSSH 클라이언트가 필요합니다. 이미 저장소를 받았다면 해당 폴더에서 SSH 확인부터 진행하세요.
+
+```powershell
+git clone https://github.com/Woohyeon12/MCP-Training-qwen.git
+cd MCP-Training-qwen
+```
+
+아래 `ktl`은 예시입니다. PC의 SSH 설정에 등록한 실제 별칭으로 바꾸세요. 첫 접속이라면 서버 지문을 관리자와 대조한 뒤 등록하세요.
+
+```powershell
+ssh ktl true
+ssh -o BatchMode=yes ktl true
+$LASTEXITCODE
+```
+
+마지막 값이 `0`이면 자동 접속할 수 있습니다. 실패하면 먼저 SSH 별칭과 키 등록을 확인하세요.
+
+### 3. 최초 실행과 설정
+
+저장소 맨 위의 [MCP TEST.cmd](MCP%20TEST.cmd)를 더블클릭하세요. 처음에는 [설정 예시](.env.example)를 복사한 `.env`가 메모장에 열립니다. 아래 예시에서 PC 경로와 KTL 서버 경로를 각자 환경에 맞게 바꿔 저장한 뒤 **실행 창으로 돌아가 Enter**를 누르세요.
+
+```dotenv
+MCP_DATA_DIR=D:\MCP-Data
+MCP_FINANCE_CHECKS=
+KTL_SSH_HOST=ktl
+KTL_CHAT_REMOTE_DIR=/opt/mcp/chat/remote
+KTL_CHAT_REMOTE_PYTHON=/opt/mcp/.venv/bin/python
+KTL_RELEASE_MODE=verify
+KTL_CHAT_PORT=8766
+PYTHON_EXE=
+```
+
+- 위 예시의 `verify`는 관리자가 **같은 버전**을 이미 배포한 경우에 씁니다. [설정 파일](.env.example)의 기본값 `deploy`는 배포 권한이 있을 때 사용합니다. 필요한 서버 코드를 버전별 폴더에 설치하며 운영 링크나 모델을 교체하지 않습니다.
+- `MCP_FINANCE_CHECKS`는 검증 파일이 다른 폴더에 있을 때만 파일 경로를 넣습니다. `PYTHON_EXE`는 Python 3.12 자동 탐색이 실패했을 때 지정합니다.
+- 실행기는 필요하면 WinGet으로 Python 3.12와 Node.js 22.12 이상 설치를 시도합니다. Windows의 설치 승인이 필요할 수 있습니다. 이어서 PC용 `.venv`와 Excel 모듈을 준비하고 DB와 모델 상태를 확인합니다.
+
+### 4. 정상 동작 확인
+
+기본 브라우저에서 [MCP TEST](http://127.0.0.1:8766/)가 열립니다. 다음부터는 같은 `MCP TEST.cmd`를 더블클릭하면 됩니다. 포트를 변경했다면 아래 주소도 바꾸세요.
+
+```powershell
+$s = Invoke-RestMethod http://127.0.0.1:8766/api/status
+$s.model_state
+$s.model_worker.resident
+$s.coverage.counts
+```
+
+`ready`, `True`와 데이터 건수가 보이면 채팅창에서 **“2022년 삼성전자 특허 출원 수를 알려줘”**라고 질문하세요. 실행 내역에서 기업과 연도 조건을 확인하고 결과 표에 건수가 표시되는지 보세요. 이어서 **“그다음 해와 비교해 줘”**라고 입력하면 이전 조건을 이어 쓰는지도 확인할 수 있습니다.
+
+| 증상 | 먼저 확인할 내용 |
+| --- | --- |
+| SQLite 연결 실패 | `MCP_DATA_DIR`의 실제 파일명과 기업 DB·재무 검증 파일의 버전 |
+| SSH는 되지만 `verify` 실패 | 관리자에게 현재 소스 버전의 배포 여부와 원격 경로 확인 |
+| 다른 앱이 포트 사용 중 | `.env`에서 `KTL_CHAT_PORT=8786`으로 바꾼 뒤 재실행. 브라우저 탭을 닫아도 서버는 계속 실행됩니다. |
+| `busy`, `loading`, `waiting_gpu` | 모델이 준비될 때까지 기다린 뒤 상태 재확인 |
+| 모델이 오프라인이거나 첫 질문에서 오류 | 관리자에게 상주 워커와 서버 환경변수 `KTL_CHAT_MODEL_ID`, `KTL_CHAT_RESIDENT_DIR`, `KTL_BASE_MODEL` 확인 요청 |
+
+터미널에서는 `.\chat\Start-McpTest.ps1 -Setup`으로 같은 과정을 실행할 수 있습니다. `-NoBrowser`를 추가하면 브라우저를 열지 않고 검사합니다. [.env를 사용하는 자동 설치와 수동 실행의 차이](chat/README.md#windows-자동-설치)를 확인하세요.
+
+## KTL 서버에서 모델 학습
+
+이 절의 명령은 **KTL Linux 서버의 Bash**에서 실행합니다. Windows 실행기의 `.env`는 학습에 적용되지 않습니다. 서버에서 소스를 받을 권한, 배정된 GPU 한 장, 로컬 모델과 토크나이저, 학습 자료 및 결과를 저장할 공간이 필요합니다.
+
+### 학습 환경 준비
+
+먼저 PC에서 `ssh ktl`로 로그인하세요. 아래의 `git clone`과 `cd`는 서버에 처음 코드를 받을 때 실행합니다. 이후 모든 명령은 `pipeline.py`가 있는 저장소 루트에서 실행하세요.
+
+```bash
+git clone https://github.com/Woohyeon12/MCP-Training-qwen.git
+cd MCP-Training-qwen
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt -r training/requirements.txt
+nvidia-smi
+```
+
+[학습 패키지 목록](training/requirements.txt)은 학습 워커에서 사용한 버전입니다. 설치 전에 서버의 CUDA와 호환되는 PyTorch 빌드인지 확인하세요. 원격 채팅 서버는 [별도 의존성](chat/remote/requirements.txt)을 사용하므로 가상환경을 분리하세요.
+
+아래 `0`은 예시입니다. 관리자에게 배정받은 GPU 번호를 넣고 **표시되는 GPU 수가 1개이며 BF16을 지원하는지** 확인하세요. 이미 컨테이너에서 GPU 한 장만 보이게 설정했다면 아래 첫 줄을 생략하세요.
+
+```bash
+export CUDA_VISIBLE_DEVICES=0
+python -c "import torch; print(torch.cuda.device_count(), torch.cuda.is_bf16_supported())"
+python pipeline.py train --help
+```
+
+### 입력 파일 준비
+
+아래는 명령에서 사용할 경로 예시입니다. 실제 자료가 다른 곳에 있으면 이후 명령의 경로를 함께 바꾸세요. `private/run`은 학습 결과를 쓸 새 폴더입니다.
+
+```text
+models/qwen/                 Qwen3.5-35B-A3B 가중치, config.json, 토크나이저
+private/
+├── splits/
+│   ├── train.json.gz        SFT 학습 3,000건
+│   ├── validation.json.gz   검증 300건
+│   ├── pool.json.gz         GRPO 후보 탐색 6,000건
+│   ├── unseen.json.gz       다른 조합에서 성능 저하 확인 200건
+│   └── manifest.json        데이터 버전과 검증 정보
+└── test.json.gz             최종 비교용 고정 시험 500건
+```
+
+**위 파일을 모두 받았다면 생성 단계를 건너뛰고 아래의 `audit`부터 실행하세요.** 각 `.json.gz`는 조회 결과를 고정한 JSON 배열입니다. 이 자료를 재생해 학습할 때는 SQLite와 질문 생성 서버가 필요 없습니다.
+
+### 생성과 검산
+
+<details>
+<summary>학습 자료를 새로 만들어야 할 때만 펼치세요</summary>
+
+`generate`는 기본 설정에서 4개 분할용 입력 9,500건을 받아 `private/splits`를 만듭니다. `private/test.json.gz` 500건은 미리 별도로 준비하세요. 시험 문항은 생성 입력에 넣지 않습니다.
+
+- `private/briefs.jsonl`의 한 줄마다 `split`, `stratum`, `depth`와 생성 지시인 `brief` 또는 검토한 `question`·`steps`를 넣습니다. 후속 질문에는 직전 표를 만드는 `setup` 배열도 필요합니다.
+- [분포 설정](config/training.json)의 `sizes`와 `by_depth`를 맞추세요. 깊이는 가장 긴 선행 경로를 뜻합니다. 조회가 없는 질문은 깊이 0입니다.
+- `brief`로 질문을 생성할 때는 서버의 `127.0.0.1:8001/v1/completions`에 설정된 생성 모델(기본 `gpt-oss-120b`)을 준비하세요. 기사 속 지표를 검산하는 `news_values`에는 [작성 모델 설정](config/model.json)의 `serve.writer`도 필요합니다.
+
+아래 두 줄은 입력 형식 예시입니다. 실제 생성에는 설정된 분량 전체가 필요합니다.
+
+```jsonl
+{"split":"train","stratum":"route","depth":0,"brief":"조회가 필요 없는 업무 문서 작성 요청"}
+{"split":"pool","stratum":"user","depth":1,"question":"2022년부터 2024년까지 연도별 특허 출원 건수","steps":[{"op":"patent_count","years":[2022,2024]}]}
+```
+
+서버의 `MCP_DATA_DIR`에 읽기 전용 SQLite 자료가 있는 폴더를 지정합니다. 기업 지표를 쓰면 기업 DB와 단위 검증 파일도 준비하세요.
+
+```bash
+export MCP_DATA_DIR=/path/to/mcp-data
+python pipeline.py generate --briefs private/briefs.jsonl --data private/splits --test private/test.json.gz
+```
+
+중단된 생성은 입력과 설정을 유지하고 같은 명령으로 재개합니다. `manifest.json`이 이미 생성된 폴더는 보존하고 새 데이터에는 새 경로를 쓰세요. 다음 데이터 생성에 `--feedback private/run/probes.jsonl`을 추가하면 이전 학습 후보의 오류 유형별 빈도를 반영합니다.
+
+</details>
+
+기존 자료를 받았거나 새로 만들었다면 다음 명령으로 분할별 수량과 문항 중복 등을 검사하세요. 오류가 나오면 먼저 자료와 [학습 설정](config/training.json)을 대조하세요. 학습 시작 시에는 `manifest.json`과 실제 파일의 일치 여부도 확인합니다.
+
+```bash
+python pipeline.py audit --data private/splits --test private/test.json.gz
+```
+
+학습 메시지를 따로 검토하려면 `python pipeline.py export --data private/splits --test private/test.json.gz --output private/messages`를 실행합니다. 바로 학습할 경우 생략하세요.
+
+### 학습과 평가
+
+지도 미세조정(SFT)부터 강화학습(GRPO)과 최종 평가까지 실행하려면 다음 명령 **한 개만** 사용하세요. SFT가 정상 종료되면 같은 실행 폴더에서 GRPO 후보 탐색을 시작합니다. 장시간 실행할 때는 SSH 연결이 끊겨도 유지되는 서버 작업 세션을 사용하세요.
+
+```bash
+python pipeline.py train --data private/splits --test private/test.json.gz --base models/qwen --run private/run
+```
+
+| 단계 | 기본 설정과 진행 조건 |
+| --- | --- |
+| SFT | 기본 모델을 NF4로 불러와 LoRA를 1 epoch 학습합니다. 학습률 `1e-5`, rank 16, alpha 32, 최대 길이 16,384입니다. 사용자 질문과 도구 관찰은 손실에서 제외합니다. |
+| 후보 탐색 | 후보당 8회 시도한 뒤 성공이 없으면 16회, 성공이 1~2회면 8회 더 탐색합니다. 복구 가능한 오류 320건과 유지할 정답 80건이 부족하면 GRPO 갱신을 중지합니다. |
+| GRPO | 기본 10주기, 학습률 `2e-6`, 그룹 크기 8입니다. 주기별로 오류 32건과 정답 8건을 배정합니다. 누적 16·32·64·100회에서 갱신 가능 여부를 확인하고 경로 및 턴별 보상을 사용합니다. |
+| 검증과 최종 시험 | 주기별 30건으로 다음 가중치를 정하고 전체 검증과 별도 조합 검사를 거쳐 채택 여부를 결정합니다. 이후 기본 모델·SFT·GRPO를 같은 시험 500건으로 비교합니다. |
+
+<details>
+<summary>SFT만 실행하거나 완료된 SFT에서 GRPO를 시작하려면</summary>
+
+SFT만 실행합니다.
+
+```bash
+python pipeline.py sft --data private/splits --test private/test.json.gz --base models/qwen --run private/run
+```
+
+같은 실행 폴더에 `job.json`과 `sft/adapter/fit-report.json`이 있고 SFT가 완료된 경우에만 GRPO를 시작합니다.
+
+```bash
+python pipeline.py grpo --data private/splits --test private/test.json.gz --base models/qwen --run private/run
+```
+
+기존 실험을 이어갈 때는 모델·데이터·학습 설정과 경로를 유지하세요. 조건을 바꾼 새 실험에는 비어 있거나 새로 만들 `--run` 폴더를 지정합니다.
+
+</details>
+
+### 진행 상황과 결과 확인
+
+서버의 다른 터미널에서 같은 저장소 폴더로 이동한 뒤 실행하세요.
+
+```bash
+source .venv/bin/activate
+python pipeline.py status --run private/run
+python pipeline.py status --run private/run --compare
+```
+
+첫 상태 파일이 생기기 전에는 `No status available`이 표시될 수 있습니다. `--compare`는 진행 중에는 주기별 검증을, 완료 후에는 최종 비교도 보여 줍니다. `--run`을 생략하면 Docker에서 `mcp.run` 라벨로 실행 폴더를 찾습니다. 다른 라벨을 쓰면 `MCP_RUN_LABEL`을 설정하세요.
+
+| `private/run/` 아래 파일 | 확인할 내용 |
+| --- | --- |
+| `sft/adapter/fit-report.json` | SFT 완료와 검증 손실 |
+| `selection.json`, `review-queue.json` | 후보 선별 현황과 추가 검토가 필요한 문항 |
+| `validation.json` | 전체 검증 결과와 채택 근거 |
+| `comparison.md`, `comparison.json` | 세 모델의 최종 시험 결과, 문항별 정오 변화와 누락 |
+| `status.json` | 전체 종료 시 `stage=complete`. `decision.selected`에서 `sft` 또는 `grpo` 확인 |
+
+이 평가는 도구 호출, 인수, 결과, 근거 연결과 종료를 검사합니다. 최종 서술의 품질은 실제 챗봇에서 별도로 확인하세요. **학습 완료 후에도 운영 모델은 자동으로 변경되지 않습니다.**
+
+## 학습한 모델을 MCP TEST에 연결
+
+기본 35B로만 질문할 때는 이 절을 건너뛰세요. 서버 관리자가 먼저 [원격 채팅 환경](chat/README.md#수동-실행-조건)을 준비합니다. 학습 환경과 채팅 서버는 Transformers와 MCP 패키지 버전이 달라 각각 별도 가상환경을 사용합니다.
+
+1. 학습 폴더의 `status.json`에서 `stage=complete`와 `decision.selected=grpo`를 확인합니다. SFT가 채택됐거나 진행 중인 주기의 어댑터는 [GRPO 연결 검사](chat/remote/grpo_service.py)를 통과하지 못합니다.
+2. 원격 MCP와 별도 추론 워커 양쪽에 `KTL_CHAT_GRPO_RUN`을 설정합니다. 값은 `status.json`이 있는 실행 폴더의 절대 경로입니다. 예를 들어 실행 폴더가 `/srv/experiments/run`이면 `KTL_CHAT_GRPO_RUN=/srv/experiments/run`으로 설정합니다. SSH 비대화식 세션에서도 이 환경변수가 보여야 합니다.
+3. 별도 워커에서 새 기본 모델에 `load_adapter(model)`을 적용하고 반환된 가중치 식별자를 `grpo.sock` 상태에 게시합니다. 기본 워커는 `alpha.sock`을 유지합니다. 워커 기동 설정은 운영 환경에서 관리합니다.
+4. [config/model.json](config/model.json)의 `chat.models.grpo.enabled`를 `true`로 바꾸고 [동일 버전 배포와 연결 검사](chat/README.md#모델-연결)를 진행합니다. PC에서도 같은 설정으로 새 포트에 실행하거나 기존 앱을 재시작합니다.
+5. MCP TEST에서 기본 35B와 GRPO가 모두 표시되면 같은 질문으로 조회 조건, 실행 내역과 답변을 비교합니다.
+
+## 개발자 참고
+
+### 코드만 검증하기
+
+실제 모델과 DB가 없어도 가상 사례로 회귀 테스트를 실행할 수 있습니다. Python 3.12, Node.js 22.12 이상과 루트 [requirements.txt](requirements.txt)가 설치된 별도 개발 환경을 사용하세요.
+
+```bash
+python -B -X utf8 -m unittest discover -s tests
+python -B -X utf8 -m unittest discover -s chat/tests
+node --test chat/tests/*.test.mjs
+```
+
+### 저장한 응답 다시 채점하기
+
+```bash
+python pipeline.py evaluate --panel private/test.json.gz --baseline private/run/scores/base-locked.json --candidate private/run/scores/grpo-locked.json
+```
+
+[오프라인 재채점](evaluation/runner.py)은 문항과 기존 응답의 ID를 맞춰 도구 호출과 종료를 다시 검사합니다. 모델을 새로 실행하지 않으므로 응답 시간은 최초 측정값입니다.
+
+### MCP 실행
+
+브라우저를 쓰는 경우 위의 [Windows 실행 절차](#windows에서-mcp-test-시작)를 사용하세요. [웹과 같은 SSH 연결을 쓰는 명령줄 도구](chat/README.md#모델-연결)는 `python pipeline.py mcp status`로 확인합니다. 이 명령은 터미널에 직접 설정한 환경변수를 읽습니다.
+
+별도의 [표준 입출력 MCP 서버](serving/server.py)는 아래 명령으로 시작합니다. 브라우저는 열리지 않습니다. 클라이언트의 실행 파일을 `python`으로, 인수를 `/절대경로/pipeline.py serve`로 지정합니다.
+
+```bash
+python pipeline.py serve
+```
+
+- `MCP_DATA_DIR` 기본값은 저장소 아래 `data`입니다. 재무 단위 검증 파일의 별도 경로는 `MCP_FINANCE_CHECKS`로 지정합니다. 유사도 검색은 로컬 `MCP_EMBED_MODEL`(기본 `models/bge-m3`)과 PyTorch, Transformers를 사용합니다.
+- `capabilities`로 도구 인수를, `coverage`로 수록 범위를 확인합니다. `ask`는 자연어 질문을 받고 `analyze_records`는 JSON 계획을 실행합니다. 이전 표를 쓰면 `reportKey`, 이전 답변을 요약하면 `recapKey`를 `context`로 보냅니다.
+- 자연어 질문에는 별도 모델 서버가 필요합니다. `serve.port`의 `/v1/chat/completions`에 `serve.planner`와 `serve.writer`에서 지정한 모델을 준비합니다. 기본 모델 하나로 시험할 때는 두 이름을 같게 하고 `serve.mode`를 `steps`로 설정합니다.
+
+### 질문 처리
 
 ```text
 ask(question, context?)
@@ -31,20 +284,20 @@ ask(question, context?)
                종료 검증 → 표 반환 또는 인용 근거를 포함한 요약
 ```
 
-[라우터](serving/routing.py)가 정책 출력을 읽고 [서버](serving/server.py)가 답변 경로를 실행한다. 일반 대화와 조건 확인에는 SQLite를 열지 않는다. 잘못된 계획을 임의의 일반 답변으로 바꾸지 않는다. 결과의 `route`, `state`, `timing.source_reads`, `trace`로 분기와 실제 읽기 횟수를 구별할 수 있다.
+[라우터](serving/routing.py)가 정책 출력을 읽고 [서버](serving/server.py)가 답변 경로를 실행합니다. 일반 대화와 조건 확인에는 SQLite를 열지 않습니다. 잘못된 계획을 임의의 일반 답변으로 바꾸지 않습니다. 결과의 `route`, `state`, `timing.source_reads`, `trace`로 분기와 실제 읽기 횟수를 구별할 수 있습니다.
 
-[config/model.json](config/model.json)의 `serve.mode`로 입력 형식을 정한다.
+[config/model.json](config/model.json)의 `serve.mode`로 표준 입출력 서버의 입력 형식을 정합니다. 브라우저의 모델 선택은 `chat.models`에서 설정합니다.
 
 | 모드 | 첫 결정 | 후속 행동 |
 | --- | --- | --- |
-| `trajectory` | 학습한 모델이 `plan`, `update`, `tool_calls`를 출력 | 관찰 결과의 식별자와 필드 경로를 확인하고 다음 호출을 작성한다. 완료 시 빈 호출 배열로 끝낸다. |
-| `steps` | 기본 모델이 `{"route":"answer"}`, `{"route":"clarify","reason":"…"}` 또는 `{"steps":[…]}` 중 하나를 출력 | 명시한 계획을 검증하고 실행한다. 오류가 있으면 한 번 다시 요청한다. |
+| `trajectory` | 학습한 모델이 `plan`, `update`, `tool_calls`를 출력 | 관찰 결과의 식별자와 필드 경로를 확인하고 다음 호출을 작성합니다. 완료 시 빈 호출 배열로 끝냅니다. |
+| `steps` | 기본 모델이 `{"route":"answer"}`, `{"route":"clarify","reason":"…"}` 또는 `{"steps":[…]}` 중 하나를 출력 | 명시한 계획을 검증하고 실행합니다. 오류가 있으면 한 번 다시 요청합니다. |
 
-`trajectory`에서 `answer`와 `clarify`는 독립된 제어 동작이다. 정책은 결정과 종료를 학습하고, 답변 본문은 별도의 `writer`가 작성한다. 결과를 계산할 때는 반환된 표 전체를 사용한다. 모델이 관찰하는 미리보기에는 최대 12행과 생략 여부가 포함된다.
+`trajectory`에서 `answer`와 `clarify`는 독립된 제어 동작입니다. 정책은 결정과 종료를 학습하고, 답변 본문은 별도의 `writer`가 작성합니다. 결과를 계산할 때는 반환된 표 전체를 사용합니다. 모델이 관찰하는 미리보기에는 최대 12행과 생략 여부가 포함됩니다.
 
-## 공통 실행기와 설정
+### 공통 실행기와 설정
 
-[계획 검증](core/schema.py)에서 도구 인수와 참조 순서를 검사하고 [공통 실행기](core/executor.py)에서 선행 결과를 인수에 연결한다. [학습 자료 생성](generation/dataset.py)은 조회 근거를 고정하고 [학습과 평가](core/replay.py)는 고정한 근거로 같은 연산을 다시 실행한다. [서비스](serving/engine.py)는 읽기 전용 자료를 조회하고 표시용 표와 설명을 작성한다. 도구를 추가할 때는 [조회 조건 연결](tools/query.py), [저장소](tools/store.py), [MCP 등록](serving/tools.py)과 [경로 비교 테스트](tests/test_sources.py)를 함께 확인한다.
+[계획 검증](core/schema.py)에서 도구 인수와 참조 순서를 검사하고 [공통 실행기](core/executor.py)에서 선행 결과를 인수에 연결합니다. [학습 자료 생성](generation/dataset.py)은 조회 근거를 고정하고 [학습과 평가](core/replay.py)는 고정한 근거로 같은 연산을 다시 실행합니다. [서비스](serving/engine.py)는 읽기 전용 자료를 조회하고 표시용 표와 설명을 작성합니다. 도구를 추가할 때는 [조회 조건 연결](tools/query.py), [저장소](tools/store.py), [MCP 등록](serving/tools.py)과 [경로 비교 테스트](tests/test_sources.py)를 함께 확인합니다.
 
 | 변경할 내용 | 파일 |
 | --- | --- |
@@ -55,99 +308,7 @@ ask(question, context?)
 | 자료 파일명, 조회 한도, 임베딩 | [tools.json](config/tools.json) |
 | 생성, 경로 선택, 실행계획, 근거 판별과 요약 지시 | [prompts](prompts/) |
 
-이미 시작한 학습에는 실행 당시 설정을 사용한다. 학습 조건을 변경하면 새 `--run` 디렉터리로 시작한다. `news_values`를 포함한 정답 생성에는 로컬 `serve.writer`가 필요하다. 작성 모델은 기사 후보 중 번호를 고르고 코드는 원문에 있는 지표명, 기간과 단위를 확인한다. 선택 근거가 부족하거나 충돌하면 정답 생성을 중단한다.
-
-## 실행 준비
-
-실행 중인 학습의 상태와 비교 집계는 아래 명령으로 확인한다. `--run`을 생략하면 Docker의 `mcp.run` 라벨이 있는 실행 컨테이너를 찾는다. 해당 라벨은 실험 폴더의 절대 경로여야 한다. 라벨 이름은 `MCP_RUN_LABEL`로 지정한다. 선택 가능한 컨테이너가 없거나 여러 개이면 실행 폴더를 직접 지정한다.
-
-```bash
-python -B pipeline.py status --run private/run
-python -B pipeline.py status --run private/run --compare
-```
-
-웹 화면, VS Code와 `python pipeline.py mcp` 명령은 같은 PC 클라이언트를 쓴다. [배포와 연결 검사](chat/README.md#모델-연결)에서 원격 코드와 모델 연결을 먼저 확인한다. 상태 명령과 배포 명령은 학습을 시작하거나 중지하지 않는다.
-
-Python 3.12 기준이다. 학습 GPU와 MCP 클라이언트는 별도 환경으로 운영할 수 있다. 원본 질문, 문서, 정답, SQLite 파일, 모델과 어댑터는 각자 권한이 있는 환경에서 준비한다. 이 저장소에는 로컬 자료를 읽는 코드와 검증용 가상 사례만 포함한다.
-
-```bash
-python -m pip install -r requirements.txt
-python -m unittest discover -s tests
-python pipeline.py --help
-```
-
-| 입력 | 사용 단계 | 내용 |
-| --- | --- | --- |
-| `MCP_DATA_DIR` | 생성·서빙 | 기본값은 저장소 아래 `data`. 읽기 전용 `test.sqlite`에 자료 범위와 문서 색인이 있어야 한다. 기업 지표에는 `companies.sqlite`와 단위 대조용 `finance_checks.json`도 필요하다. |
-| `MCP_FINANCE_CHECKS` | 재무 | 단위 대조 파일의 별도 경로를 지정할 때 사용한다. |
-| `MCP_EMBED_MODEL` | 유사도 | 로컬 임베딩 모델 디렉터리. 기본값은 `models/bge-m3`. 해당 기능에는 PyTorch와 Transformers가 필요하다. |
-| `--data` | 감사·학습 | `train.json.gz`, `validation.json.gz`, `pool.json.gz`, `unseen.json.gz`, `manifest.json`이 있는 비공개 폴더. 각 압축 파일은 JSON 배열이다. |
-| `--test` | 분리 검사·최종 평가 | 별도 동결 시험 자료. 후보 선별과 모델 선택에 사용하지 않는다. |
-| `--base` | 학습 | 로컬 Qwen3.5-35B-A3B 모델 및 토크나이저 경로. |
-
-기존 동결 자료가 있으면 생성 단계를 건너뛰어도 된다. 조회 어댑터는 [자료 저장소](tools/store.py)와 [기업 지표](tools/business.py)의 스키마를 따른다. 새 DB를 구축하거나 운영 DB에 연결하는 기능은 제공하지 않는다.
-
-## 생성과 검산
-
-[생성 지시](prompts/author.txt)와 [학습·실행 지시](prompts/trajectory.txt)를 분리했다. GPT-OSS 120B를 사용할 경우 로컬 `/v1/completions`에 `config/training.json`의 `generation.model` 이름으로 준비한다. 생성 입력은 JSONL 한 줄에 한 문항이다. 각 줄에 `split`, `stratum`, `depth`와 생성용 `brief` 또는 검토한 `question`·`steps`를 넣는다. 후속 질문은 직전 표를 만드는 `setup` 배열을 함께 넣는다.
-
-```jsonl
-{"split":"train","stratum":"route","depth":0,"brief":"조회가 필요 없는 업무 문서 작성 요청"}
-{"split":"pool","stratum":"user","depth":1,"question":"2022년부터 2024년까지 연도별 특허 출원 건수","steps":[{"op":"patent_count","years":[2022,2024]}]}
-```
-
-위 두 줄은 형식 예시다. 실제 입력은 설정 파일의 수량과 깊이별 배분을 충족해야 한다. `by_depth`의 첫 칸은 조회가 없는 깊이 0이다. 실제 깊이는 단계 수와 무관하게 가장 긴 선행 경로로 계산한다.
-
-| 분할 | 기본 건수 | 용도 |
-| --- | ---: | --- |
-| train | 3,000 | SFT 학습. 대화·조건 확인 300건 포함 |
-| validation | 300 | SFT와 GRPO 비교 |
-| pool | 6,000 | 학습 문항에서 복구 가능한 오류와 유지할 정답 탐색 |
-| unseen | 200 | 별도 분포의 성능 저하 검사 |
-| test | 500 | 평가 대상이 정해진 후 세 모델을 같은 질문으로 비교 |
-
-```bash
-python pipeline.py generate --briefs private/briefs.jsonl --data private/splits --test private/test.json.gz
-python pipeline.py audit --data private/splits --test private/test.json.gz
-python pipeline.py export --data private/splits --test private/test.json.gz --output private/messages
-```
-
-`generate`는 각 조회 결과를 고정하고 교사 실행을 재생한다. 중단한 생성은 같은 인수로 다시 실행한다. 이후 세대에는 `--feedback private/run/probes.jsonl`을 추가할 수 있다. 훈련 후보의 오류 유형별 빈도만 교정 문항 작성에 전달한다. 질문 문구의 의미와 요약 품질은 별도 검토 대상이다.
-
-## 학습과 평가
-
-[학습 의존성](training/requirements.txt)은 학습 워커의 설치 버전을 기록했다. CUDA 호환 PyTorch 환경에서 GPU 한 장만 노출한 뒤 실행한다. `train`은 SFT 프로세스가 정상 종료되면 GRPO 프로세스를 시작한다. 각 단계만 실행할 때는 `train`을 `sft` 또는 `grpo`로 바꾼다.
-
-```bash
-python -m pip install -r training/requirements.txt
-python pipeline.py train --data private/splits --test private/test.json.gz --base models/qwen --run private/run
-```
-
-- SFT는 NF4로 적재한 모델의 언어 계층에 LoRA를 적용한다. 사용자 질문과 도구 관찰은 손실 계산에서 제외한다. 설정한 문맥 길이나 턴 예산을 초과하면 학습을 중지한다.
-- GRPO는 후보별 8회 탐색 후 성공이 없으면 16회, 성공이 1~2회면 8회 더 탐색한다. 전부 실패한 사례는 검토 목록에 남긴다. 복구 가능한 320건과 정답 유지 80건을 목표로 선별한다. 수량이 부족하면 갱신을 중지한다.
-- 갱신 시 현재 정책에서 다시 표본을 생성한다. 성공과 보상 차이가 있는 그룹의 경로 보상과 턴별 보상을 결합한다. 각 주기의 시작 가중치에 대한 KL 항과 기존 정답 유지 손실을 함께 사용한다.
-- [기본 일정](training/cycles.py)은 10주기다. 주기별로 오류 후보 32건과 정답 유지 8건을 배정하고 검증 30건으로 다음 주기의 시작 가중치를 정한다. 8개씩 생성하며 누적 16·32·64·100회에서 갱신에 쓸 수 있는지 확인한다. 실패 경로에는 양의 학습 신호를 주지 않는다. 주기별 검증을 마친 뒤 전체 검증과 별도 조합 검사로 채택 여부를 결정한다.
-- `validation.json`에 선택 근거를, `comparison.md`와 `comparison.json`에 기본·SFT·GRPO의 문항별 정오 변화와 누락을 기록한다. 측정 범위는 호출, 인수, 결과, 근거 연결과 종료다. 모델은 자동 배포하지 않는다.
-
-### 저장한 응답 다시 채점하기
-
-```bash
-python pipeline.py evaluate --panel private/test.json.gz --baseline private/run/scores/base-locked.json --candidate private/run/scores/grpo-locked.json
-```
-
-[오프라인 재채점](evaluation/runner.py)은 문항과 응답 ID를 맞춰 원본 호출과 종료를 다시 검사한다. 응답 시간은 최초 측정값이다. 모델 추론이나 최종 서술의 품질 평가는 별도다. 이 명령은 결과를 표준 출력에만 쓴다.
-
-## MCP 실행
-
-[서버](serving/server.py)는 표준 입출력 방식이다. MCP 클라이언트에 `python`과 인수 `/절대경로/pipeline.py serve`를 등록한다. 모델은 로컬에서 별도로 실행하고 `serve.port`의 `/v1/chat/completions`에 연결한다. 모델 이름은 `serve.planner`와 `serve.writer`에 맞춘다. 기본 모델 하나로 시험할 때는 두 이름에 같은 모델명을 쓰고 모드는 `steps`로 설정한다.
-
-```bash
-python pipeline.py serve
-```
-
-`capabilities`로 도구 인수를, `coverage`로 수록 범위를 확인한다. `ask`는 자연어 입력을 받고 `analyze_records`는 검증할 JSON 계획을 받는다. 후속 분석은 직전 응답의 `reportKey`를, 이전 결과 요약은 `recapKey`를 `context`에 보낸다. 독립 질문에는 이전 키를 보내지 않는다. 직접 조회 도구에는 모델이 필요하지 않으며, 요약·지표 문장 판별에는 작성 모델이 필요하다.
-
-## 코드 위치
+### 코드 위치
 
 | 디렉터리 | 역할 |
 | --- | --- |
@@ -160,3 +321,9 @@ python pipeline.py serve
 | [tools](tools/) | 로컬 문서, 재무·기술, 저자 소속과 기사 속 수치 조회 |
 | [tests](tests/) | 대화 분기, 근거 연결, 조기 종료, 분할 및 후보 선별 검사 |
 | [chat](chat/) | MCP TEST 웹 화면, SSH 연결, 로컬 자료 조회, 단계별 결과와 내보내기 |
+
+## 개발 기록
+
+**[전체 파이프라인과 개발 기록](docs/README.md)** · [학습](docs/training.md) · [MCP 실행](docs/runtime.md) · [성능 평가](docs/evaluation.md) · [실험 이력](docs/history.md) · [실패 사례](docs/failures.md) · [집계 CSV](docs/metrics/README.md)
+
+실험 기록에는 후속 실험 환경의 결과도 포함됩니다. 설치와 재현은 [현재 저장소의 실행 안내](docs/reproduce.md)를 기준으로 확인하세요.
