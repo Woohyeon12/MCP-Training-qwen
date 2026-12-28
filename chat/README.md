@@ -13,7 +13,33 @@
 
 PC의 [조회 인수](../tools/store.py)와 모델이 지정하는 [계획 인수](../core/schema.py)는 역할이 다르다. 예를 들어 계획에서 `from`은 앞 단계의 표 번호이며, 실제 조회에는 표에서 확인한 값이 들어간다. 검색 인수를 추가할 때는 양쪽의 `FIELDS`와 [인수 연결](../tools/query.py)을 함께 확인한다.
 
-## 실행 조건
+## Windows 자동 설치
+
+처음에는 저장소 맨 위의 [MCP TEST.cmd](../MCP%20TEST.cmd)를 실행한다. 기존 `chat/MCP TEST.cmd`도 같은 실행기로 연결된다. 첫 실행에 [설정 예시](../.env.example)를 복사해 메모장으로 연다. `.env`를 UTF-8로 저장한 후 실행 창에서 Enter를 누른다. 기존 설정 파일은 덮어쓰지 않는다.
+
+| 준비할 항목 | 설정 방법 |
+| --- | --- |
+| 로컬 자료 | `MCP_DATA_DIR`에 `test.sqlite`가 있는 폴더를 지정한다. 기업 재무 조회는 `companies.sqlite`와 `finance_checks.json`이 필요하다. 검증 파일이 다른 폴더에 있으면 `MCP_FINANCE_CHECKS`에 파일 경로를 적는다. |
+| SSH | Windows OpenSSH 클라이언트와 SSH 키를 준비한다. `KTL_SSH_HOST`에 등록한 별칭을 넣는다. 첫 연결 시 호스트 지문을 관리자에게 확인한다. `ssh -o BatchMode=yes ktl true`가 암호 입력 없이 성공해야 한다. `ktl`은 본인 별칭으로 바꾼다. |
+| KTL 서버 | `KTL_CHAT_REMOTE_DIR`에 배포 기준 폴더, `KTL_CHAT_REMOTE_PYTHON`에 원격 Python의 절대 경로를 넣는다. 아래 서버 환경과 상주 모델이 필요하다. |
+| 배포 권한 | 기본 `KTL_RELEASE_MODE=deploy`는 새 서버 코드가 필요하면 SSH로 버전별 폴더에 설치하고 기존 버전은 검증한다. 관리자가 배포한 서버는 `verify`로 일치 여부만 확인할 수 있다. 두 방식 모두 운영 링크를 변경하거나 모델을 재시작하지 않는다. |
+| PC 실행 환경 | `KTL_CHAT_PORT` 기본값은 8766이다. Python 자동 탐색이 어려우면 `PYTHON_EXE`에 가상환경 생성용 Python 3.12 실행 파일 경로를 지정한다. |
+
+경로에 공백과 한글을 쓸 수 있다. 상대 경로는 저장소 루트를 기준으로 해석한다. 개인 키와 비밀번호는 `.env`에 기록하지 않는다. `.env`와 `.venv`는 Git 및 서버 배포 대상에서 제외된다.
+
+실행기는 필요한 경우 WinGet으로 Node.js LTS와 Python 3.12 설치를 시도한다. Windows에서 승인 창이 뜰 수 있다. 이후 PC 전용 가상환경에 Excel 모듈을 설치하고, SQLite와 원격 MCP, 기본 모델의 상태를 확인한 후 브라우저를 연다. 학습용 패키지와 모델, DB 파일은 다운로드하지 않는다.
+
+같은 앱과 연결 설정이 이미 실행 중이면 재사용한다. 설정 변경 후 포트가 사용 중이면 `.env`의 포트를 다른 번호로 변경한다. 데이터 파일을 교체한 경우 앱을 다시 시작한다. 브라우저 탭을 닫아도 백그라운드 서버는 계속 실행된다.
+
+터미널에서 같은 설치 과정을 실행하려면 저장소 루트에서 다음 명령을 사용한다. `-NoBrowser`를 추가하면 창을 열지 않고 검사한다. 이때 `.env`가 없으면 예시를 복사하고 편집을 위해 중단한다.
+
+```powershell
+.\chat\Start-McpTest.ps1 -Setup
+```
+
+ZIP에서 푼 스크립트가 Windows에서 차단되면 출처를 확인한 뒤 Git으로 복제한다. WinGet을 쓸 수 없으면 Python 3.12와 Node.js 22.12 이상을 미리 설치한다.
+
+## 수동 실행 조건
 
 PC에는 Node.js 22.12 이상과 Python, OpenSSH 클라이언트가 필요하다. 아래 명령은 저장소 루트에서 실행한다. 실제 자료는 저장소 밖에 둔다.
 
@@ -27,7 +53,7 @@ node chat/ops/release.mjs verify
 node chat/server.mjs
 ```
 
-[로컬 화면](http://127.0.0.1:8766/)을 열거나 Windows에서 `MCP TEST.cmd`를 실행한다. `KTL_CHAT_PORT`로 Node 서버 포트를 바꿀 수 있다. `node chat/mcp.mjs`는 다른 MCP 클라이언트용 표준 입출력 진입점이다.
+[로컬 화면](http://127.0.0.1:8766/)을 연다. `KTL_CHAT_PORT`로 Node 서버 포트를 바꿀 수 있다. `node chat/mcp.mjs`는 다른 MCP 클라이언트용 표준 입출력 진입점이다. 수동 실행은 터미널의 환경변수를 사용하며 `.env`는 자동 설치 실행기에서만 읽는다.
 
 | 위치 | 설정 | 용도 |
 | --- | --- | --- |

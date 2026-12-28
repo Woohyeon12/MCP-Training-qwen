@@ -25,10 +25,14 @@ test('the web client pins the shared remote code and excludes run data', () => {
   assert.match(config.servers['mcp-research'].args[0], /\/chat\/mcp\.mjs$/);
 });
 
-test('PC edits invalidate process reuse without changing the remote release', () => {
-  const cliId = execFileSync(process.execPath, ['ops/release.mjs', 'app-id'], {
-    cwd: new URL('../', import.meta.url), encoding: 'utf8',
+function identity(action, env = process.env) {
+  return execFileSync(process.execPath, ['ops/release.mjs', action], {
+    cwd: new URL('../', import.meta.url), encoding: 'utf8', env,
   }).trim();
+}
+
+test('PC edits invalidate process reuse without changing the remote release', () => {
+  const cliId = identity('app-id');
   assert.equal(cliId, appIdentity());
   const {files} = bundle();
   for (const path of ['chat/server.mjs', 'chat/mcp.mjs', 'chat/bridge/workflows.mjs',
@@ -39,6 +43,20 @@ test('PC edits invalidate process reuse without changing the remote release', ()
       return url.pathname.endsWith('/' + path) ? text + '\n' : text;
     });
     assert.notEqual(changed, cliId, path);
+  }
+});
+
+test('changing the SSH target or local data settings invalidates only the PC process', () => {
+  const settings = {
+    KTL_SSH_HOST: 'test-host', KTL_CHAT_REMOTE_DIR: '/opt/app', KTL_CHAT_REMOTE_PYTHON: '/opt/python',
+    KTL_LOCAL_PYTHON: 'python', MCP_DATA_DIR: 'data', MCP_FINANCE_CHECKS: 'finance.json',
+  };
+  const env = {...process.env, ...settings};
+  const id = identity('app-id', env);
+  assert.match(id, /^[a-f0-9]{64}$/);
+  assert.equal(identity('id', env), releaseId);
+  for (const [key, value] of Object.entries(settings)) {
+    assert.notEqual(identity('app-id', {...env, [key]: value + '2'}), id, key);
   }
 });
 

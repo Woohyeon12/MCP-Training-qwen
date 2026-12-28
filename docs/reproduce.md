@@ -105,7 +105,7 @@ print(sequence)
 
 ### 브라우저와 접속 위치
 
-Windows의 기본 포트는 8766이다. [배포본 확인](../chat/README.md#모델-연결)을 마치고 같은 배포본이 실행 중이면 시작 스크립트가 기존 앱을 재사용한다.
+Windows의 기본 포트는 8766이다. 처음에는 [자동 설치](../chat/README.md#windows-자동-설치)로 설정한다. 아래는 환경변수를 직접 설정하고 [배포본 확인](../chat/README.md#모델-연결)을 마친 경우에 쓴다. 앱과 연결 설정이 같으면 기존 서버를 재사용한다.
 
 ```powershell
 .\chat\Start-McpTest.ps1 -Port 8766

@@ -43,7 +43,7 @@ function pack(paths, read = source) {
 
 export const releaseId = bundle().id;
 
-// A running PC process also caches JS imports and the local SQLite worker.
+// The PC process keeps the SSH session and SQLite worker bound to its startup settings.
 export function appIdentity(read = source) {
   const paths = ['chat/server.mjs', 'chat/mcp.mjs', 'chat/ops/release.mjs',
     'web/dialogue.mjs', 'web/insights.mjs', 'web/presentation.mjs'];
@@ -52,7 +52,10 @@ export function appIdentity(read = source) {
       if (name.endsWith(ext)) paths.push(dir + '/' + name);
     }
   }
-  return sha(releaseId + pack(paths, read).id);
+  return sha(JSON.stringify([
+    releaseId, pack(paths, read).id, host, service, python,
+    process.env.KTL_LOCAL_PYTHON, process.env.MCP_DATA_DIR, process.env.MCP_FINANCE_CHECKS,
+  ]));
 }
 
 const directory = service + '/releases/' + releaseId;
