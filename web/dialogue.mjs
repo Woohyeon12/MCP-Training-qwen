@@ -83,6 +83,8 @@ export function chatDialogue(_question, turns, state = {}, model = 'base') {
   const messages = [];
   for (let i = turns.length - 1; i >= 0 && messages.length < MAX_TURNS; i--) {
     const turn = turns[i];
+    // A question asked only of the other model must not become a follow-up premise.
+    if (turn.kind === 'alpha' && turn.model && turn.model !== model) continue;
     if (!turn.pending && ['alpha', 'compare_models'].includes(turn.kind)) {
       messages.unshift(visibleTurn(turn, model));
     }

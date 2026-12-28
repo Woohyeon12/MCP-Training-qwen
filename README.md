@@ -9,6 +9,10 @@ Qwen3.5-35B-A3B가 사용자 질문에 맞는 도구를 고르고, 조회 결과
 | [SFT와 GRPO로 모델 학습하기](#ktl-서버에서-모델-학습) | KTL Linux GPU 서버 | [`python pipeline.py train` 실행 인수](#학습과-평가) |
 | [채택한 GRPO를 챗봇에 연결하기](#학습한-모델을-mcp-test에-연결) | 서버 관리자와 PC 사용자 | 추론 워커 준비 후 모델 선택 활성화 |
 
+**운영 인수인계서** [PDF로 보기](docs/KTL-MCP-handover.pdf) · [Word 원본](docs/KTL-MCP-handover.docx)
+
+공유 워커 준비, 기본 35B와 GRPO 전환 및 비교, 검산과 장애 복구 절차를 담았습니다. 실제 서버 접속 정보와 운영 자료는 별도로 관리합니다.
+
 Git에는 코드와 설정 예시, 가상 테스트 사례가 들어 있습니다. DB, 학습·시험 자료와 모델 가중치는 담당자에게 별도로 받으세요. SSH는 본인의 공개키를 등록해 사용하고 개인 키와 비밀번호는 저장소에 넣지 마세요.
 
 ## Windows에서 MCP TEST 시작
@@ -400,13 +404,15 @@ python pipeline.py status --run private/run --compare
 
 ## 학습한 모델을 MCP TEST에 연결
 
+PC와 서버에 같은 배포본을 사용하세요. `node chat/ops/release.mjs id`가 서버의 `releaseId`와 다르면 관리자에게 일치하는 배포본을 요청하세요.
+
 기본 35B로만 질문할 때는 이 절을 건너뛰세요. 서버 관리자가 먼저 [원격 채팅 환경](chat/README.md#수동-실행-조건)을 준비합니다. 학습 환경과 채팅 서버는 Transformers와 MCP 패키지 버전이 달라 각각 별도 가상환경을 사용합니다.
 
-1. 학습 폴더의 `status.json`에서 `stage=complete`와 `decision.selected=grpo`를 확인합니다. SFT가 채택됐거나 진행 중인 주기의 어댑터는 [GRPO 연결 검사](chat/remote/grpo_service.py)를 통과하지 못합니다.
-2. 원격 MCP와 별도 추론 워커 양쪽에 `KTL_CHAT_GRPO_RUN`을 설정합니다. 값은 `status.json`이 있는 실행 폴더의 절대 경로입니다. 예를 들어 실행 폴더가 `/srv/experiments/run`이면 `KTL_CHAT_GRPO_RUN=/srv/experiments/run`으로 설정합니다. SSH 비대화식 세션에서도 이 환경변수가 보여야 합니다.
-3. 별도 워커에서 새 기본 모델에 `load_adapter(model)`을 적용하고 반환된 가중치 식별자를 `grpo.sock` 상태에 게시합니다. 기본 워커는 `alpha.sock`을 유지합니다. 워커 기동 설정은 운영 환경에서 관리합니다.
-4. [config/model.json](config/model.json)의 `chat.models.grpo.enabled`를 `true`로 바꾸고 [동일 버전 배포와 연결 검사](chat/README.md#모델-연결)를 진행합니다. PC에서도 같은 설정으로 새 포트에 실행하거나 기존 앱을 재시작합니다.
-5. MCP TEST에서 기본 35B와 GRPO가 모두 표시되면 같은 질문으로 조회 조건, 실행 내역과 답변을 비교합니다.
+1. [채택 기록 검사](chat/remote/grpo_service.py)는 완료된 실행만 허용합니다. 현재 형식은 `status.json`의 `decision.selected=grpo`와 `grpo/`를, 주기별 형식은 `selection.json`과 선택된 `cycle-NN/receipt.json` 및 `cycle-NN/adapter/`의 가중치를 대조합니다.
+2. 원격 MCP와 GPU 워커 양쪽에 `KTL_CHAT_GRPO_RUN`을 설정합니다. 값은 `status.json`이 있는 실행 폴더의 절대 경로입니다. 서버에서 `KTL_CHAT_MODEL_ID`를 채택된 어댑터의 SHA-256으로 맞추고, 비대화식 SSH에서도 읽을 수 있게 합니다.
+3. 서버 관리자가 GPU 1의 기본 35B에 채택한 어댑터를 한 번 적재하고 [공유 모듈](chat/remote/shared_worker.py)로 모드를 전환합니다. 기본 요청에서는 어댑터를 끄고 GRPO 요청에서는 켭니다. 워커 실행 서비스는 서버에서 별도로 관리합니다. PC 설치 스크립트는 모델을 교체하지 않습니다.
+4. [모델 설정](config/model.json)에서 `chat.models.grpo.enabled=true`이고 두 모델의 `socket`이 `alpha.sock`인지 확인합니다. [동일 버전 배포 및 연결 검사](chat/README.md#모델-연결) 후 PC 앱을 다시 실행합니다.
+5. 화면 아래에서 **기본 35B**, **GRPO**, **비교** 중 하나를 선택합니다. 비교는 같은 질문을 두 모델에 보내고 결과를 따로 표시합니다. GPU는 추론 요청을 한 번에 하나씩 처리합니다. 응답 시간 상세에서 GPU 대기와 모델 추론 시간을 구분해 비교하세요.
 
 ## 개발자 참고
 

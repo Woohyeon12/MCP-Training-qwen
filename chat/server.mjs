@@ -1,6 +1,6 @@
 import limits from '../config/execution.json' with {type:'json'};
 import {catalog} from './bridge/live.mjs';
-import {chat, enabledModel, timeoutMs} from './bridge/config.mjs';
+import {chat, enabledModel, modelOptions, timeoutMs} from './bridge/config.mjs';
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {KtlMcp} from './mcp.mjs';
@@ -48,11 +48,7 @@ const server=http.createServer(async (req,res)=>{
       const tools=await mcp.connect();
       const info=await mcp.call('ktl_chat_status');
       if(info.split!=='local'||!info.coverage?.counts)throw Error('로컬 시험 자료 연결을 확인하세요.');
-      const models=(info.active_models||['base']).filter(enabledModel).map(id=>{
-        const worker=info.model_workers?.[id]??info.model_worker;
-        const cycle=Number.isInteger(worker?.cycle)?' '+worker.cycle+'주기':'';
-        return {id,label:chat.models[id].label+cycle,state:worker?.state,gpu:worker?.gpu};
-      });
+      const models=modelOptions(info);
       return json(res,200,{ok:true,host:'KTL',...info,releaseId,models,catalog:catalog(tools)});
     }
     if(path==='/api/workbook'&&req.method==='POST'){

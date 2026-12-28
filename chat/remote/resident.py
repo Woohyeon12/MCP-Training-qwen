@@ -21,7 +21,10 @@ ALPHA_SHA = os.environ.get("KTL_CHAT_MODEL_ID", "")
 RUNTIME = Path(os.environ.get("KTL_CHAT_RESIDENT_DIR", APP / "run"))
 SOCKET = RUNTIME / MODELS["base"]["socket"]
 ACTIVE = ("base", "grpo") if MODELS["grpo"]["enabled"] is True else ("base",)
-_locks = {model: Lock() for model in ACTIVE}
+SHARED = "grpo" in ACTIVE and MODELS["base"]["socket"] == MODELS["grpo"]["socket"]
+_locks = {"base": Lock()}
+if "grpo" in ACTIVE:
+    _locks["grpo"] = _locks["base"] if SHARED else Lock()
 
 
 class Busy(RuntimeError):
@@ -77,6 +80,8 @@ def status(path=SOCKET, expected=ALPHA_SHA):
 def model_status(model):
     try:
         info = status(*worker(model))
+        if SHARED and model == "grpo" and not info.get("shared"):
+            return {"state": "unverified", "resident": False}
         if model == "grpo":
             info["cycle"] = selected_adapter()["cycle"]
         return info
@@ -98,6 +103,8 @@ class Session:
         response = read(self.stream, 200000)
         if response.get("error"):
             raise RuntimeError(response["error"])
+        if self.info.get("shared") and response.get("adapter_enabled") is not (mode == "alpha"):
+            raise RuntimeError("응답의 실제 어댑터 상태가 선택한 모델과 다릅니다.")
         return response
 
 
@@ -125,26 +132,40 @@ def session(deadline, path=SOCKET, expected=ALPHA_SHA):
         yield Session(sock, stream, info, deadline)
 
 
-def generate(model, ids, budget):
+def generate(model, ids, budget, metrics=None):
     """Serialize requests per worker and never substitute one model for another."""
     if len(ids) + budget > GENERATION["context_tokens"]:
         raise ValueError("요약에 사용할 문서 수를 줄여 주세요.")
     path, expected = worker(model)
     lock = _locks[model]
+    queued = time.monotonic()
     if not lock.acquire(timeout=GENERATION["queue_seconds"]):
         raise Busy("모델 요청이 밀려 있습니다. 잠시 뒤 다시 시도하세요.")
     try:
-        deadline = time.monotonic() + GENERATION["timeout_seconds"]
-        attempts = GENERATION["attempts"]
-        for attempt in range(attempts):
+        # Other PCs share the worker lease but not this process's socket lock.
+        queue_end = queued + GENERATION["queue_seconds"]
+        while True:
             try:
+                deadline = time.monotonic() + GENERATION["timeout_seconds"]
                 with session(deadline, path, expected) as proc:
+                    if model == "grpo" and SHARED and not proc.info.get("shared"):
+                        raise RuntimeError("공유 워커의 GRPO 전환 기능을 확인하세요.")
                     mode = "router" if model == "base" else "alpha"
-                    return proc.generate(ids, budget, mode=mode)
+                    started = time.monotonic()
+                    response = proc.generate(ids, budget, mode=mode)
+                    if metrics is not None:
+                        metrics["gpu_queue_ms"] += round((started - queued) * 1000)
+                        metrics["gpu_inference_ms"] += response.get(
+                            "inference_ms", round((time.monotonic() - started) * 1000)
+                        )
+                        if proc.info.get("shared"):
+                            metrics["adapter_enabled"] = response["adapter_enabled"]
+                            metrics["worker_id"] = proc.info["worker_id"]
+                    return response
             except Busy:
-                if attempt + 1 == attempts:
+                remaining = queue_end - time.monotonic()
+                if remaining <= 0:
                     raise
-                time.sleep(GENERATION["retry_seconds"])
-        raise ValueError("모델 실행 횟수 설정을 확인하세요.")
+                time.sleep(min(remaining, GENERATION["retry_seconds"]))
     finally:
         lock.release()

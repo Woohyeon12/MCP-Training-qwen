@@ -10,7 +10,7 @@
     "port": 8766,
     "models": {
       "base": {"label": "기본 35B", "socket": "alpha.sock"},
-      "grpo": {"label": "GRPO", "socket": "grpo.sock", "enabled": false}
+      "grpo": {"label": "GRPO", "socket": "alpha.sock", "enabled": true}
     },
     "ssh": {
       "host": "ktl",
@@ -23,8 +23,7 @@
       "queue_seconds": 120,
       "timeout_seconds": 420,
       "context_tokens": 31000,
-      "attempts": 12,
-      "retry_seconds": 1.5
+      "retry_seconds": 0.25
     }
   }
 }

@@ -81,7 +81,11 @@ async def ktl_chat_status() -> dict:
         coverage=result["rows"][0],
         tools=len(await mcp.list_tools()),
         model=resident.CONFIG["model"],
-        active_models=list(resident.ACTIVE),
+        active_models=[
+            name
+            for name, worker in reader.workers.items()
+            if name == "base" or worker.get("state") not in {"offline", "unverified"}
+        ],
         model_workers=reader.workers,
         gpu=info.get("gpu"),
         model_state=info["state"],
@@ -100,13 +104,13 @@ def tokenizer():
     return AutoTokenizer.from_pretrained(path, local_files_only=True)
 
 
-def generate(prompt, model, budget):
+def generate(prompt, model, budget, metrics):
     tok = tokenizer()
     text = tok.apply_chat_template(
         prompt, tokenize=False, add_generation_prompt=True, enable_thinking=False
     )
     ids = tok(text, add_special_tokens=False)["input_ids"]
-    result = resident.generate(model, ids, budget)
+    result = resident.generate(model, ids, budget, metrics)
     if not result.get("finished") or not result.get("text", "").strip():
         raise ValueError("모델이 응답을 완성하지 못했습니다.")
     return result["text"].strip()
@@ -124,6 +128,8 @@ def _interpret_prior(question, ref, history, scope, model, result, metrics, phas
         original = history[-back]["user"]
         phase("이전 결과의 보관 시간이 지나 원래 질문으로 PC 자료를 다시 확인합니다.")
         restored = respond(original, model)
+        for key in ("gpu_queue_ms", "gpu_inference_ms"):
+            metrics[key] += restored["timing"].get(key, 0)
         result["trace"] = restored.get("trace", [])
         metrics.update(
             restored=True,
@@ -205,7 +211,7 @@ def _interpret_prior(question, ref, history, scope, model, result, metrics, phas
 
     def write(prompt, n):
         metrics["rag_calls"] += 1
-        return generate(prompt, model, n)
+        return generate(prompt, model, n, metrics)
 
     start = time.monotonic()
     initial_calls = metrics["rag_calls"]
@@ -301,6 +307,8 @@ def respond(
     previous = cached["output"] if cached else None
     metrics = {
         "gpu": reader.workers.get(model, {}).get("gpu"),
+        "gpu_queue_ms": 0,
+        "gpu_inference_ms": 0,
         "router_calls": 0,
         "rag_calls": 0,
         "policy_calls": 0,
@@ -366,7 +374,7 @@ def respond(
             coverage = reader.coverage
 
             def ask(prompt, n):
-                return generate(prompt, model, n)
+                return generate(prompt, model, n, metrics)
 
             def research(brief):
                 planned = time.monotonic()
@@ -409,7 +417,7 @@ def respond(
             def draft_plan(prompt, n):
                 if metrics.get("plan_retry"):
                     phase("요청 조건과 조회 계획을 다시 대조하고 있습니다.")
-                return generate(prompt, model, n)
+                return generate(prompt, model, n, metrics)
 
             steps, outlook, original = propose(
                 question,
@@ -527,7 +535,7 @@ def respond(
 
             def write(prompt, budget):
                 metrics["rag_calls"] += 1
-                return generate(prompt, model, budget)
+                return generate(prompt, model, budget, metrics)
 
             try:
                 result.update(write_recap(question, previous, context, write))
@@ -590,7 +598,9 @@ def respond(
             phase(
                 "대화 기록을 참고해 답변을 작성하고 있습니다." if recent else "답변을 작성하고 있습니다."
             )
-            reply = generate(conversation_messages(question, recent), model, EXECUTION["answer_tokens"])
+            reply = generate(
+                conversation_messages(question, recent), model, EXECUTION["answer_tokens"], metrics
+            )
             metrics["direct_answer_ms"] = round((time.monotonic() - before) * 1000)
             result.update(
                 state="answered",
@@ -607,7 +617,7 @@ def respond(
             writer = Writer(
                 question,
                 intent,
-                lambda prompt, budget: generate(prompt, model, budget),
+                lambda prompt, budget: generate(prompt, model, budget, metrics),
                 metrics,
                 advise,
                 request,

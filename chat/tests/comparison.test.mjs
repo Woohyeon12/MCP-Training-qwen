@@ -1,15 +1,44 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chat} from '../bridge/config.mjs';
+import {chat, modelOptions} from '../bridge/config.mjs';
 import {respond} from '../bridge/workflows.mjs';
 import {requestsFor} from '../../web/dialogue.mjs';
 import {completeTables} from '../../web/export.mjs';
+import {modelStatus} from '../../web/presentation.mjs';
 
 const query = {kind: 'alpha', question: '이전 표 요약', model: 'compare'};
 const run = (model, key) => ({
   answer: {
     model, state: 'complete', reportKey: key.repeat(32),
     blocks: [{kind: 'text', value: model}]
+  }
+});
+
+test('shared GPU appears once and a missing adapter never inherits base readiness', t => {
+  const prior = chat.models.grpo.enabled;
+  t.after(() => { chat.models.grpo.enabled = prior; });
+  chat.models.grpo.enabled = true;
+  const base = {gpu: 1, shared: true, state: 'ready'};
+  const info = {active_models: ['base', 'grpo'], model_worker: base,
+    model_workers: {base, grpo: {...base, cycle: 10}}};
+  const options = modelOptions(info);
+  assert.equal(modelStatus(options), 'GPU 1 공유 · 준비됨');
+  assert.equal(modelStatus([options[1]]), 'GPU 1 준비됨');
+  assert.match(options[1].label, /10주기$/);
+  info.model_workers.grpo.state = 'unverified';
+  assert.match(modelStatus(modelOptions(info)), /GRPO.*체크포인트 미확인/);
+  delete info.model_workers.grpo;
+  assert.equal(modelOptions(info)[1].state, 'offline');
+  chat.models.grpo.enabled = false;
+  assert.deepEqual(modelOptions(info), [options[0]]);
+});
+
+test('switching models keeps each single-model question in its own dialogue', () => {
+  const turns = ['base', 'grpo'].map(model => ({
+    kind: 'alpha', model, question: model + ' 전용', ...run(model, model[0])
+  }));
+  for (const {model, dialogue} of requestsFor(query, turns)) {
+    assert.deepEqual(dialogue.history.map(t => t.user), [model + ' 전용']);
   }
 });
 

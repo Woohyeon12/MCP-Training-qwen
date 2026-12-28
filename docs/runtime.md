@@ -7,10 +7,10 @@
 | 실행 경로 | 시작점 | 구별할 점 |
 | --- | --- | --- |
 | 공개 표준 입출력 서버 | [serving/server.py](../serving/server.py) | `serve.mode`로 학습 정책의 `trajectory`와 일괄 계획 `steps`를 선택한다. |
-| 공개 브라우저 앱 | [chat/server.mjs](../chat/server.mjs) → [bridge/workflows.mjs](../chat/bridge/workflows.mjs) | `/api/app` 버전 3. 기본 35B를 사용하고 선택 설정으로 채택된 GRPO 워커를 연결한다. `ask_ktl_alpha`는 호환용 MCP 도구 이름이다. |
+| 공개 브라우저 앱 | [chat/server.mjs](../chat/server.mjs) → [bridge/workflows.mjs](../chat/bridge/workflows.mjs) | `/api/app` 버전 5. 기본 35B와 채택된 GRPO가 워커 하나를 공유한다. 기본, GRPO, 비교 모드를 선택할 수 있다. `ask_ktl_alpha`는 호환용 MCP 도구 이름이다. |
 | 비교 실험 | 같은 HTTP 경로에 별도로 배치한 앱 | `/api/app` 버전 4. 기본 35B와 지정된 GRPO 어댑터를 나란히 실행한다. 요구사항 분해와 외부 경제지표 연결을 추가했다. |
 
-공개 앱의 설치 조건과 명령은 [채팅 실행 안내](../chat/README.md)에 있다. 비교 탭의 모델 이름만으로 새 학습에서 채택된 가중치를 확인할 수 없다. 실험에서는 모델 식별자와 채택 기록의 가중치 지문을 대조한다. 두 모델을 동시에 실행하는 화면과 세 모델을 순차 측정하는 평가는 별도 경로다.
+공개 앱의 설치 조건과 명령은 [채팅 실행 안내](../chat/README.md)에 있다. 비교 탭의 모델 이름만으로 새 학습에서 채택된 가중치를 확인할 수 없다. 실험에서는 모델 식별자와 채택 기록의 가중치 지문을 대조한다. 비교 화면은 요청 두 개를 함께 보내고 GPU에서 한 번에 하나씩 추론한다. 각 응답에서 대기 시간과 추론 시간을 따로 확인한다. 세 모델을 평가하는 절차는 별도로 실행한다.
 
 ## 1. 요청과 응답이 오가는 길
 

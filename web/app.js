@@ -1,4 +1,4 @@
-import {articleItems,previewTable,publicLink} from './presentation.mjs';
+import {articleItems,modelStatus,previewTable,publicLink} from './presentation.mjs';
 import {exportTools} from './export.mjs';
 import {requestsFor, maxQuestionChars} from './dialogue.mjs';
 const storage='ktl.chats.local';
@@ -186,12 +186,8 @@ async function openForm(id,example,initial={}){
 }
 let lastFailure='';
 function showModelStatus(){
-  const states={ready:'준비됨',busy:'응답 중',loading:'적재 중',waiting_gpu:'사용 대기',offline:'연결 대기',unverified:'체크포인트 미확인'};
   const selected=models.filter(m=>choice.value==='compare'||m.id===choice.value);
-  $('modelStatus').textContent=online?selected.map(m=>{
-    const gpu=Number.isInteger(m.gpu)?'GPU '+m.gpu+' ':'';
-    return gpu+(states[m.state]||'상태 확인 필요');
-  }).join(' · '):'서버 연결 대기';
+  $('modelStatus').textContent=online?modelStatus(selected):'서버 연결 대기';
 }
 choice.onchange=()=>{selectedTables.delete(active);showSelection();showModelStatus();};
 async function refresh(){
@@ -204,7 +200,7 @@ async function refresh(){
       const previous=choice.value;
       models=result.models;
       choice.replaceChildren(...models.map(m=>new Option(m.label,m.id)));
-      if(models.length>1)choice.add(new Option(models.map(m=>m.label).join(' + '),'compare'));
+      if(models.length>1)choice.add(new Option('비교 · '+models.map(m=>m.label).join(' + '),'compare'));
       choice.disabled=models.length<2;
       if([...choice.options].some(o=>o.value===previous))choice.value=previous;
     }catch(e){online=false;lastFailure=e.message;}
@@ -409,9 +405,10 @@ function timingDetails(turn,chat){
   if(details.paper_abstracts)detail.append(el('p','','요약 입력 · 논문 초록 '+details.paper_abstracts+'편'));
   if(details.article_bodies)detail.append(el('p','','요약 입력 · 기사 본문 '+details.article_bodies+'건'));
   if(turn.answer?.timing?.rag_calls)detail.append(el('p','','35B 근거 분석 · '+turn.answer.timing.rag_calls+'회 · '+duration(turn.answer.timing.rag_ms)));
-  const labels={model_ready_ms:turn.answer?.timing?.model_resident?'상주 모델 연결·입력 준비':'모델 준비',interpretation_ms:'질문 분해·도구 선택·대상 식별',decompose_ms:'질문 분해',routing_ms:'도구 선택',resolution_ms:'대상 식별',execution_ms:'조회·모델 실행',completion_ms:'요구사항과 결과 대조',release_ms:'워커 종료'};
+  const labels={gpu_queue_ms:'GPU 대기 합계',gpu_inference_ms:'모델 추론 합계',
+    model_ready_ms:details.model_resident?'상주 모델 연결·입력 준비':'모델 준비',interpretation_ms:'질문 분해·도구 선택·대상 식별',decompose_ms:'질문 분해',routing_ms:'도구 선택',resolution_ms:'대상 식별',execution_ms:'조회·모델 실행',completion_ms:'요구사항과 결과 대조',release_ms:'워커 종료'};
   for(const [key,label] of Object.entries(labels)){
-    const ms=turn.answer?.timing?.[key];
+    const ms=details[key];
     if(Number.isFinite(ms))detail.append(el('p','',label+' · '+duration(ms)));
   }
   if(!chat)return detail;
@@ -530,7 +527,11 @@ function answerView(t,chat,modelName){
     const head=el('div','answer-head',modelName||t.label||'MCP TEST');
     if(modelName){
       answer.setAttribute('aria-label',modelName);
-      if(Number.isInteger(t.answer?.timing?.gpu))head.append(el('span','mode','GPU '+t.answer.timing.gpu));
+      const {gpu,gpu_inference_ms}=t.answer?.timing||{};
+      const summary=[];
+      if(Number.isInteger(gpu))summary.push('GPU '+gpu);
+      if(Number.isFinite(gpu_inference_ms))summary.push('추론 '+duration(gpu_inference_ms));
+      if(summary.length)head.append(el('span','mode',summary.join(' · ')));
     }else head.append(el('span','mode',t.answer?.mode||(t.kind==='alpha'?'35B 질문 해석':'도구 직접 조회')));
     answer.append(head);
     const stream=streams.get(t);

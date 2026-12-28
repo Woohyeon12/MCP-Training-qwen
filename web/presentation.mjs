@@ -1,4 +1,15 @@
 // Display-only projections. The MCP response, evidence and reusable tables stay intact.
+export function modelStatus(models){
+  const states={ready:'준비됨',busy:'응답 중',loading:'적재 중',waiting_gpu:'사용 대기',offline:'연결 대기',unverified:'체크포인트 미확인'};
+  const state=m=>states[m.state]||'상태 확인 필요';
+  const gpu=m=>Number.isInteger(m.gpu)?'GPU '+m.gpu+' ':'';
+  const [first]=models;
+  if(models.length>1&&models.every(m=>m.shared&&m.gpu===first.gpu&&m.state===first.state)){
+    return gpu(first)+'공유 · '+state(first);
+  }
+  return models.map(m=>(models.length>1?m.label+' · ':'')+gpu(m)+state(m)).join(' / ');
+}
+
 export function excerpt(value, limit=100){
   if(typeof value!=='string')return value;
   const text=value.replace(/\s+/gu,' ').trim();

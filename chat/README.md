@@ -97,7 +97,9 @@ python -B pipeline.py mcp ask '관심 분야의 관련 자료를 요약해 줘' 
 
 VS Code에서는 저장소 루트의 [.vscode/mcp.json](../.vscode/mcp.json)을 사용한다. 직접 도구를 호출할 때는 `python -B pipeline.py mcp call 도구이름 --args '{}'` 형식으로 등록된 인수를 넘긴다.
 
-GRPO를 추가할 때는 원격의 `KTL_CHAT_GRPO_RUN`에 학습이 끝나 GRPO가 채택된 실행 폴더를 지정한다. 별도 추론 워커가 새 기본 모델에 [load_adapter(model)](remote/grpo_service.py)를 적용하고 반환된 가중치 식별자를 `grpo.sock` 상태에 게시해야 한다. 워커와 서버에서 동일한 채택 기록을 확인한 후 `chat.models.grpo.enabled`를 `true`로 설정한다. 앱은 학습을 시작하거나 실행 중인 워커를 교체하지 않는다.
+공유 구성은 GPU 1의 단일 35B와 `alpha.sock`을 사용한다. `chat.models.grpo.enabled=true`를 설정하고 두 모델의 소켓을 일치시킨다. 원격 MCP와 워커의 `KTL_CHAT_GRPO_RUN`에 채택된 실행 폴더를 지정하고 `KTL_CHAT_MODEL_ID`를 어댑터 SHA-256에 맞춘다. 운영 워커에서 [load_adapter(model)](remote/grpo_service.py)로 가중치를 확인하고, 독점 실행 구간에서 [SharedAdapter.select(mode)](remote/shared_worker.py)를 사용한다. `router`는 기본, `alpha`는 GRPO이며 응답에 실제 `adapter_enabled`와 `inference_ms`를 포함한다.
+
+`/api/status`의 `model_workers.base`와 `model_workers.grpo`에서 `shared=true`와 같은 `worker_id`를 확인한다. GRPO의 `cycle`은 채택 기록에서 읽는다. 검증되지 않은 GRPO 요청을 기본 모델로 대체하지 않는다. 비교 화면은 `/api/chat`에 `kind=alpha`와 `model=base` 또는 `model=grpo`를 담아 두 번 요청한다. 응답의 `timing.gpu_queue_ms`와 `timing.gpu_inference_ms`는 각 요청 안의 누적값이다.
 
 ## 코드 위치
 
